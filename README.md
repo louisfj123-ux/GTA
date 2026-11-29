@@ -1,6 +1,8 @@
 # clip_agent
 
-Finds the best moments in a Twitch VOD and cuts them into clips.
+Finds the best moments in a Twitch or Kick VOD and cuts them into clips.
+
+Kick VODs work too (`--vod https://kick.com/<channel>/videos/<uuid>`); install `curl_cffi` so Kick's Cloudflare check lets the requests through. Campaign rules live in `campaigns/*.json`; see `DAILY_RUN.md`.
 
 ```bash
 pip install -r requirements.txt      # also needs ffmpeg on PATH

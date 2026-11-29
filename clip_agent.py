@@ -38,6 +38,8 @@ from pathlib import Path
 
 import numpy as np
 
+import kick
+
 log = logging.getLogger("clip_agent")
 
 GQL_URL = "https://gql.twitch.tv/gql"
@@ -703,8 +705,11 @@ def write_reports(out_dir: Path, meta: dict, highlights: list[Highlight]) -> Non
         w.writerow(["rank", "timestamp", "start", "end", "score", "chat_msgs",
                     "keyword_hits", "loudness_db", "gameplay", "top_words", "file", "vod_link"])
         for h in highlights:
-            link = (f"https://www.twitch.tv/videos/{meta['id']}?t={int(h.start)}s"
-                    if str(meta.get("id", "")).isdigit() else "")
+            if meta.get("platform") == "kick":
+                link = meta.get("url", "")
+            else:
+                link = (f"https://www.twitch.tv/videos/{meta['id']}?t={int(h.start)}s"
+                        if str(meta.get("id", "")).isdigit() else "")
             w.writerow([h.rank, h.timestamp, h.start, h.end, h.score, h.chat_msgs,
                         h.keyword_hits, h.loudness_db, "" if h.gameplay is None else h.gameplay,
                         " ".join(h.top_words), h.file or "", link])
@@ -716,7 +721,8 @@ def write_reports(out_dir: Path, meta: dict, highlights: list[Highlight]) -> Non
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Find and cut highlight clips from a Twitch VOD.")
     src = p.add_argument_group("source")
-    src.add_argument("--vod", help="Twitch VOD url or id, e.g. https://www.twitch.tv/videos/123")
+    src.add_argument("--vod", help="Twitch VOD url or id (https://www.twitch.tv/videos/123) or Kick VOD url "
+                     "(https://kick.com/<channel>/videos/<uuid>)")
     src.add_argument("--channel", help="Channel name for the output folder; defaults to the VOD's channel")
     src.add_argument("--video-file", type=Path, help="Use a local video file instead of streaming the VOD")
     src.add_argument("--chat-file", type=Path, help="Use a saved chat JSON instead of downloading it")
@@ -775,7 +781,11 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def run(args: argparse.Namespace) -> list[Highlight]:
     require("ffmpeg")
-    vod_id = parse_vod_id(args.vod) if args.vod else None
+    is_kick = kick.is_kick(args.vod)
+    if is_kick:
+        vod_id = kick.parse_video_id(args.vod)
+    else:
+        vod_id = parse_vod_id(args.vod) if args.vod else None
     headers: dict = {}
 
     # 1. Source ---------------------------------------------------------------
@@ -785,6 +795,12 @@ def run(args: argparse.Namespace) -> list[Highlight]:
                 "channel": args.channel or "local", "duration": probe_duration(video_src)}
     else:
         url = args.vod if args.vod.startswith("http") else f"https://www.twitch.tv/videos/{vod_id}"
+        if is_kick:
+            # yt-dlp needs curl_cffi to get past Kick's Cloudflare check
+            try:
+                import curl_cffi  # noqa: F401
+            except ImportError:
+                log.warning("curl_cffi is not installed; Kick may refuse the download (pip install curl_cffi)")
         log.info("Resolving VOD %s ...", vod_id)
         info = resolve_vod(url, args.quality)
         if args.channel and info["uploader_id"] and info["uploader_id"].lower() != args.channel.lower():
@@ -792,7 +808,8 @@ def run(args: argparse.Namespace) -> list[Highlight]:
                         info["uploader_id"], args.channel)
         video_src, audio_src, headers = info["video_url"], info["audio_url"], info["http_headers"]
         motion_src = info["motion_url"]
-        meta = {"id": info["id"] or vod_id, "title": info["title"], "channel": info["uploader_id"] or args.channel,
+        meta = {"id": vod_id if is_kick else (info["id"] or vod_id), "platform": "kick" if is_kick else "twitch",
+                "url": url, "title": info["title"], "channel": info["uploader_id"] or args.channel,
                 "duration": info["duration"], "video_height": info["video_height"],
                 "video_width": info["video_width"]}
         log.info("  '%s' by %s, %s long, cutting at %sp",
@@ -815,6 +832,13 @@ def run(args: argparse.Namespace) -> list[Highlight]:
         if args.chat_file:
             msgs = load_chat_file(args.chat_file)
             log.info("Loaded %d chat messages from %s", len(msgs), args.chat_file)
+        elif vod_id and is_kick:
+            log.info("Downloading Kick chat replay ...")
+            try:
+                msgs = [ChatMessage(t, text) for t, text in kick.fetch_chat(vod_id, meta["duration"])]
+                log.info("  %d chat messages", len(msgs))
+            except Exception as e:  # unofficial API; audio still works
+                log.warning("Kick chat download failed (%s); falling back to audio only", e)
         elif vod_id:
             log.info("Downloading chat replay ...")
             try:

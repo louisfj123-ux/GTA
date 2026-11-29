@@ -51,17 +51,23 @@ def download_clip(url: str, out_dir: Path) -> Path:
         return Path(ydl.prepare_filename(info))
 
 
-def transcribe(video: Path, model_name: str) -> list[dict]:
+def transcribe(video: Path, model_name: str, task: str = "transcribe", info_out: dict | None = None) -> list[dict]:
+    """Word-timed transcript. task="translate" gives English words for any spoken language
+    (needs a multilingual model such as "medium", not "medium.en")."""
     from faster_whisper import WhisperModel
 
     raw = subprocess.run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-i", str(video),
                           "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True).stdout
     audio = np.frombuffer(raw, np.float32)
+    if task == "translate" and model_name.endswith(".en"):
+        model_name = model_name[:-3]   # .en models can't translate
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
     # condition_on_previous_text=False stops the repetition loops whisper falls
     # into on repeated shouting.
-    segments, _ = model.transcribe(audio, word_timestamps=True, beam_size=5,
-                                   condition_on_previous_text=False)
+    segments, info = model.transcribe(audio, word_timestamps=True, beam_size=5, task=task,
+                                      condition_on_previous_text=False)
+    if info_out is not None:
+        info_out["language"] = info.language
     words = []
     for seg in segments:
         for w in seg.words or []:
@@ -113,7 +119,7 @@ def ass_escape(text: str) -> str:
 def build_ass(words: list[dict], width: int, height: int, duration: float,
               max_words: int = 3, max_gap: float = 0.35, hold: float = 0.6, upper: bool = True,
               caption_bottom: float | None = None, hook: str | None = None, hook_y: int | None = None,
-              censor_words: bool = False) -> str:
+              censor_words: bool = False, context: str | None = None, context_y: int | None = None) -> str:
     """ASS subtitles: word-highlighted captions, plus an optional boxed hook title.
 
     caption_bottom is where the bottom of the caption line sits, as a fraction of
@@ -136,6 +142,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,{STYLE['font']},{size},{STYLE['primary']},{STYLE['primary']},{STYLE['outline']},&H80000000,0,0,0,0,100,100,1,0,1,{outline},{max(1, outline // 2)},2,60,60,{margin_v},1
+Style: Ctx,{STYLE['font']},{int(base * 0.048)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,{max(2, outline // 2)},0,5,70,70,0,1
 Style: Hook,{STYLE['font']},{hook_size},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,{int(hook_size * 0.28)},0,5,60,60,0,1
 
 [Events]
@@ -146,6 +153,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         y = hook_y if hook_y is not None else int(height * 0.12)
         lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(duration)},Hook,,0,0,0,,"
                      f"{{\\pos({width // 2},{y})}}{ass_escape(hook.upper())}")
+    if context:
+        y = context_y if context_y is not None else int(height * 0.12) + hook_size * 2
+        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(duration)},Ctx,,0,0,0,,"
+                     f"{{\\pos({width // 2},{y})}}{ass_escape(context)}")
     chunks = chunk_words(words, max_words, max_gap)
     for ci, chunk in enumerate(chunks):
         next_start = chunks[ci + 1][0]["start"] if ci + 1 < len(chunks) else duration
@@ -211,6 +222,41 @@ def vertical_layout(facecam: tuple[int, int, int, int] | None, game_x: float = 0
     return f"[0:v]scale=1920:1080,setsar=1,crop={cw}:1080:{cx}:0,scale={W}:{H}:flags=lanczos[stack]", 0
 
 
+def shift_words(words: list[dict], offset: float, start: float = 0.0, end: float | None = None) -> list[dict]:
+    """Words between start and end, moved by `offset` seconds."""
+    out = []
+    for w in words:
+        if w["start"] < start or (end is not None and w["start"] >= end):
+            continue
+        out.append({**w, "start": round(w["start"] + offset, 2), "end": round(w["end"] + offset, 2)})
+    return out
+
+
+def with_teaser(video: Path, words: list[dict], t0: float, t1: float, dest: Path) -> tuple[Path, list[dict]]:
+    """Cold open: play video[t0:t1] first, then the whole clip from the start.
+
+    Puts the strongest moment in the first seconds while the rest of the clip
+    gives the context. Returns the new video and the matching word timings.
+    """
+    length = t1 - t0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    graph = (f"[0:v]trim={t0}:{t1},setpts=PTS-STARTPTS[tv];[0:a]atrim={t0}:{t1},asetpts=PTS-STARTPTS[ta];"
+             f"[0:v]setpts=PTS-STARTPTS[mv];[0:a]asetpts=PTS-STARTPTS[ma];"
+             f"[tv][ta][mv][ma]concat=n=2:v=1:a=1[v][a]")
+    subprocess.run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(video),
+                    "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "14", "-c:a", "aac", "-b:a", "192k", str(dest)], check=True)
+    teaser = shift_words(words, -t0, t0, t1)
+    for w in teaser:   # a word cut off at the end of the teaser must not overlap the main clip
+        w["end"] = min(w["end"], round(length, 2))
+    if teaser:
+        teaser[0] = {**teaser[0], "break": True}
+    rest = shift_words(words, length)
+    if rest:
+        rest[0] = {**rest[0], "break": True}
+    return dest, teaser + rest
+
+
 def render(video: Path, ass_path: Path, dest: Path, logo: ca.LogoSpec | None,
            cover: tuple[int, int, int, int] | None, layout: str | None = None) -> None:
     """Burn subtitles (and logo). `layout` is a filter producing [stack] from [0:v] (vertical mode)."""
@@ -258,6 +304,14 @@ def main(argv=None) -> int:
                    help="Vertical without --facecam: crop the gameplay (crop) or show all of it over a blurred copy (blur)")
     p.add_argument("--game-x", type=float, default=0.5, help="Horizontal centre of the gameplay crop, 0-1 (default 0.5)")
     p.add_argument("--hook", help="Title text shown in a box for the whole clip (e.g. 'Kai got kicked out the club')")
+    p.add_argument("--context", help="Smaller line under the hook explaining the situation for people who missed the stream")
+    p.add_argument("--teaser", help="start,end (seconds, after --start/--end trimming) of a moment to play first as a cold open")
+    p.add_argument("--translate", action="store_true",
+                   help="English subtitles for any spoken language (Whisper translate; uses a multilingual model)")
+    p.add_argument("--brand-safe", action="store_true",
+                   help="Keep the whole stream frame visible and uncovered (sponsor branding): full 16:9 frame over "
+                        "a blurred copy, all text above/below it. Not allowed with --facecam, --cover or --logo")
+    p.add_argument("--min-seconds", type=float, default=0, help="Fail if the finished clip is shorter than this")
     p.add_argument("--name", help="Output file name (without .mp4)")
     p.add_argument("--censor", action="store_true", help="Star out swearing and slurs in the captions (audio unchanged)")
     p.add_argument("--logo", help="Logo image path or URL")
@@ -265,6 +319,12 @@ def main(argv=None) -> int:
     p.add_argument("--logo-width", type=float, default=0.30)
     p.add_argument("--logo-opacity", type=float, default=1.0)
     args = p.parse_args(argv)
+    if args.brand_safe and (args.facecam or args.cover or args.logo):
+        p.error("--brand-safe keeps the stream untouched: don't combine it with --facecam, --cover or --logo")
+    if args.brand_safe:
+        args.vertical, args.fill = True, "blur"
+    if args.translate and args.model.endswith(".en"):
+        args.model = args.model[:-3]
     ca.logging.basicConfig(level=ca.logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s",
                            datefmt="%H:%M:%S")
     log = ca.log
@@ -287,21 +347,30 @@ def main(argv=None) -> int:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "aac", "-b:a", "192k", str(trimmed)]
         subprocess.run(cmd, check=True)
         video = trimmed
-    width, height, duration = probe(video)
     stem = args.name or video.stem
 
     words_path = args.words or args.output / f"{stem}.words.json"
     if args.words:
         words = json.loads(args.words.read_text(encoding="utf-8"))
+        if args.start or args.end:
+            # A words file is timed against the untrimmed video.
+            words = shift_words(words, -(args.start or 0), args.start or 0, args.end)
     else:
-        log.info("Transcribing with %s ...", args.model)
-        words = transcribe(video, args.model)
+        log.info("%s with %s ...", "Translating to English" if args.translate else "Transcribing", args.model)
+        words = transcribe(video, args.model, task="translate" if args.translate else "transcribe")
         words_path.write_text(json.dumps(words, indent=1, ensure_ascii=False), encoding="utf-8")
         log.info("  %d words -> %s (edit and re-run with --words to fix mistakes)", len(words), words_path)
+    if args.teaser:
+        t0, t1 = (float(v) for v in args.teaser.split(","))
+        log.info("Adding a %.1fs cold open from %.1fs", t1 - t0, t0)
+        video, words = with_teaser(video, words, t0, t1, args.output / "source" / f"{stem}_teaser.mp4")
+    width, height, duration = probe(video)
+    if args.min_seconds and duration < args.min_seconds:
+        raise SystemExit(f"Clip is {duration:.1f}s, shorter than --min-seconds {args.min_seconds:g}")
 
     layout = None
     out_w, out_h = width, height
-    caption_bottom, hook_y = None, None
+    caption_bottom, hook_y, context_y = None, None, None
     if args.vertical:
         facecam = tuple(int(v) for v in args.facecam.split(",")) if args.facecam else None
         layout, seam = vertical_layout(facecam, args.game_x, fill=args.fill)
@@ -310,10 +379,17 @@ def main(argv=None) -> int:
         # buttons (right) and description (bottom); hook on the seam.
         caption_bottom = (seam + 0.30 * (out_h - seam)) / out_h + 0.05
         hook_y = seam if seam else int(out_h * 0.15)
+        if args.brand_safe:
+            # The stream frame is the band [seam, seam + 9/16 of the width]; keep every
+            # piece of text off it so the sponsor's branding is never covered.
+            band_bottom = seam + int(round(out_w * 9 / 16))
+            hook_y = seam - 230 if args.context else seam - 130
+            context_y = seam - 80
+            caption_bottom = (band_bottom + 230) / out_h
     ass_path = args.output / f"{stem}.ass"
     ass_path.write_text(build_ass(words, out_w, out_h, duration, args.max_words,
                                   caption_bottom=caption_bottom, hook=args.hook, hook_y=hook_y,
-                                  censor_words=args.censor),
+                                  censor_words=args.censor, context=args.context, context_y=context_y),
                         encoding="utf-8")
 
     logo = None

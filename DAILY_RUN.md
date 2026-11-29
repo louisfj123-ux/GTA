@@ -1,12 +1,62 @@
 # Daily TikTok run
 
 The steps a scheduled Claude session follows each morning to turn the day's
-top GTA 6 Twitch clips into 3 ready-to-post TikToks on the delivery page.
+best GTA 6 moments into 3 ready-to-post TikToks on the delivery page.
 
 - Delivery page: https://claude.ai/artifact/DKw2g9riKUkdLTCGWKW9zA
 - Work folder: `work/<date>` inside the repo checkout (it is git-ignored).
 - Tools: `daily_hunt.py` (discover, prepare, render), `daily_page.py` (page state and build).
 - Set `HF_HUB_DISABLE_XET=1` for every command; the speech model downloads on first use.
+
+## Current campaign: GATTOUZ × GTA VI × 1WIN (from 2026-11-29)
+
+Profile: `campaigns/gattouz_1win.json`. **This section overrides steps 2–4 below.**
+The previous ClipUp logo campaign has ended: never add `assets/logo.webp` to these clips.
+
+**2. Find and prepare.** Source is Gattouz's own Kick VODs (kick.com/gattouz0), not Twitch clips:
+
+```bash
+python daily_hunt.py discover --work work/<date> --history work/<date>/history.json --n 8 --campaign campaigns/gattouz_1win.json
+python daily_hunt.py prepare  --work work/<date> --campaign campaigns/gattouz_1win.json --model medium
+```
+
+Discover scores the newest finished GTA VI VOD on chat and audio spikes and cuts 40 s
+candidates around the peaks. If it finds fewer than 4 unused moments, add `--vods 2`.
+Prepare translates speech to English (Gattouz may not speak English), so `transcript`
+is already English; `spoken_language` says what he actually spoke.
+If Kick refuses requests (HTTP 403), check `pip install curl_cffi` worked, then retry once.
+If it still fails, stop and report it; do not fall back to other streamers.
+
+**3. Review.** Use the criteria in step 3 below, except the "not in English" rule (translation covers it). Also reject a clip when:
+- it is not Gattouz's GTA VI gameplay
+- the stream's 1WIN branding is not visible in `sheet.jpg` (a clip with no branding doesn't qualify, and we must never add it)
+- it has no single standout moment (police chase, Lucia interaction, mission gone wrong, funny exchange with chat)
+- it is mainly about gambling or betting, or makes money promises
+
+Each pick in `picks.json`:
+
+```json
+{"slug": "...", "hook": "Gattouz vs the entire police force",
+ "context": "Gattouz's first GTA VI run: 5 stars, no car left",
+ "teaser": [24.0, 26.0], "start": 4.0, "end": 38.0,
+ "post_caption": "he really thought he could outrun them 💀 #gta6 #gtavi"}
+```
+
+- `teaser` `[s, e]` (1.5–2.5 s, seconds after `start` trimming): the payoff, played first as a cold open so the
+  strongest moment is in the first two seconds. Then the clip plays from the start for context.
+- `context`: one plain line, under 60 characters, so someone who missed the stream understands. Only true
+  facts from the transcript or screen: no invented quotes, no exaggerated claims.
+- `start`/`end`: keep the finished clip at least 10 s (render fails below 10 s) and ideally under 40 s.
+- No `facecam` or `cover`: the campaign is brand-safe, so the whole stream frame stays visible and uncovered.
+- `post_caption`: English, one short line. Render adds `@gattouz #gta6 #gattouz #ad` if they are missing.
+- Fix mistranslations in `words.json`, especially names (Jason, Lucia, Gattouz). Delete words you can't fix.
+
+**4. Render.** `python daily_hunt.py render --work work/<date> --picks work/<date>/picks.json --campaign campaigns/gattouz_1win.json`.
+Check frames at 1 s and in the middle of each video: the 1WIN branding is fully visible and nothing covers it,
+the subtitles are readable English, and the hook and context are above the frame.
+
+**6. Report** the VOD timestamp and score instead of Twitch views. Remind the user to tag Gattouz, turn on
+the paid-partnership disclosure, keep comments and likes on, and keep each post public for 7+ days.
 
 ## 0. Set up (fresh machine)
 
@@ -15,7 +65,7 @@ Scheduled sessions may start without the repository or its tools. Check first:
 ```bash
 [ -f GTA/daily_hunt.py ] || [ -f daily_hunt.py ] || git clone -b claude/clip-agent-vod-processing-ca11gh https://github.com/louisfj123-ux/GTA
 cd GTA 2>/dev/null || true
-python3 -c "import yt_dlp, faster_whisper, cv2" 2>/dev/null || pip install -q -r requirements.txt
+python3 -c "import yt_dlp, faster_whisper, cv2, curl_cffi" 2>/dev/null || pip install -q -r requirements.txt
 fc-list | grep -qi montserrat || (apt-get update -q && apt-get install -y -q fonts-montserrat) >/dev/null 2>&1
 ```
 

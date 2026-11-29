@@ -1,0 +1,23 @@
+{
+  "name": "GATTOUZ x GTA VI x 1WIN",
+  "kick_channel": "gattouz0",
+  "streamer": "Gattouz",
+  "brand_safe": true,
+  "logo": null,
+  "translate": true,
+  "min_seconds": 10,
+  "max_seconds": 45,
+  "required_hashtags": ["#gta6", "#gattouz", "#ad"],
+  "tag": "@gattouz",
+  "rules": [
+    "Open with the strongest moment or a short hook in the first two seconds (use the teaser)",
+    "Clip directly from Gattouz's GTA VI livestreams or VODs at kick.com/gattouz0; never reuse someone else's edit",
+    "One standout moment: police chase, Lucia interaction, mission gone wrong, funny exchange with chat",
+    "Give enough context for someone who missed the stream (context line)",
+    "At least 10 seconds, vertical 9:16, no third-party app watermark",
+    "Readable English subtitles, on-screen text and post caption",
+    "Keep the original 1WIN branding clearly visible: never crop it, cover it, or add a logo",
+    "No fake quotes, misleading claims or promises of free money",
+    "Tag Gattouz and disclose the sponsorship; keep comments and likes on; keep public 7+ days"
+  ]
+}
