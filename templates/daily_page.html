@@ -108,7 +108,7 @@ STATE.days.forEach((day, di) => {
     const order = el("div", { class: "order" });
     order.append(el("span", { class: "num" }, String(c.n)), el("h3", { class: "title" }, c.title));
     const meta = el("div", { class: "meta" });
-    meta.append(`${c.streamer} · ${c.seconds}s · ${Number(c.views).toLocaleString()} views on Twitch · `);
+    meta.append(`${c.streamer} · ${c.seconds}s · ` + (c.views ? `${Number(c.views).toLocaleString()} views on Twitch · ` : ""));
     if (/^https:\/\//.test(c.source_url || "")) {
       const a = el("a", { href: c.source_url, target: "_blank", rel: "noopener" }, "original");
       meta.append(a);
@@ -123,10 +123,22 @@ STATE.days.forEach((day, di) => {
       setTimeout(() => (copyBtn.textContent = "Copy caption"), 2000);
     });
     cap.append(capText, copyBtn);
+    let com = null;
+    if (c.pin_comment) {
+      com = el("div", { class: "caption" });
+      const comText = el("span", {}, "Comment & pin: " + c.pin_comment);
+      const comBtn = el("button", { class: "small", type: "button" }, "Copy comment");
+      comBtn.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(c.pin_comment); comBtn.textContent = "Copied"; }
+        catch { comBtn.textContent = "Copy failed"; }
+        setTimeout(() => (comBtn.textContent = "Copy comment"), 2000);
+      });
+      com.append(comText, comBtn);
+    }
     const save = el("button", { class: "primary", type: "button", id: `save-${id}` }, "Save video");
     const status = el("div", { class: "status", role: "status" });
     save.addEventListener("click", () => saveClip(c, save, status));
-    card.append(order, meta, video, cap, save, status);
+    card.append(order, meta, video, cap, ...(com ? [com] : []), save, status);
     grid.append(card);
   }
   sec.append(grid);

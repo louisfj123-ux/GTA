@@ -286,6 +286,33 @@ def render(video: Path, ass_path: Path, dest: Path, logo: ca.LogoSpec | None,
         raise RuntimeError(res.stderr.strip()[:800])
 
 
+def apply_end_card(video: Path, card: Path, dest: Path, seconds: float = 3.0,
+                   width: float = 1.0, y: float = 0.5) -> None:
+    """Blend an end-card clip (logo/text on black) over the last `seconds` of the video.
+
+    Screen blend: the black disappears and only the bright logo and text show, while
+    the footage and audio keep playing underneath. `width` is the card's width as a
+    fraction of the video width; `y` is the card's vertical centre (0 top, 1 bottom).
+    """
+    vw, vh, dur = probe(video)
+    start = max(0.0, dur - seconds)
+    cw = int(round(vw * width / 2) * 2)
+    # The card is placed on a black canvas the size of the video, delayed to the last
+    # seconds and held on its last frame; screen-blending black leaves the footage unchanged.
+    graph = (f"[1:v]scale={cw}:-2,setsar=1,trim=duration={seconds},setpts=PTS-STARTPTS,"
+             f"pad={vw}:{vh}:(ow-iw)/2:max(0\\,min(oh-ih\\,{y}*oh-ih/2)):black,"
+             f"tpad=start_duration={start:.3f}:start_mode=add:color=black:stop_mode=clone:stop_duration={seconds},"
+             f"fps=30,format=gbrp[card];"
+             f"[0:v]fps=30,format=gbrp[base];"
+             f"[base][card]blend=all_mode=screen:shortest=1,format=yuv420p[v]")
+    cmd = [ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(video), "-i", str(card),
+           "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-t", f"{dur:.3f}",
+           *ca.ENCODE_ARGS, "-movflags", "+faststart", str(dest)]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip()[:800])
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Caption and brand a clip.")
     src = p.add_mutually_exclusive_group(required=True)
@@ -312,6 +339,13 @@ def main(argv=None) -> int:
                    help="Keep the whole stream frame visible and uncovered (sponsor branding): full 16:9 frame over "
                         "a blurred copy, all text above/below it. Not allowed with --facecam, --cover or --logo")
     p.add_argument("--min-seconds", type=float, default=0, help="Fail if the finished clip is shorter than this")
+    p.add_argument("--max-seconds", type=float, default=0, help="Fail if the finished clip is longer than this")
+    p.add_argument("--end-card", type=Path, help="Clip (logo/text on black) blended with Screen over the last seconds")
+    p.add_argument("--end-card-seconds", type=float, default=3.0)
+    p.add_argument("--end-card-width", type=float, default=1.0, help="Fraction of the video width (default 1.0)")
+    p.add_argument("--end-card-y", type=float, default=0.5,
+                   help="Vertical centre of the end card, 0 top to 1 bottom (default 0.5); move it off her face")
+    p.add_argument("--require-text", help="Regex the on-screen hook must match (e.g. a campaign's required AI line)")
     p.add_argument("--name", help="Output file name (without .mp4)")
     p.add_argument("--censor", action="store_true", help="Star out swearing and slurs in the captions (audio unchanged)")
     p.add_argument("--logo", help="Logo image path or URL")
@@ -323,6 +357,8 @@ def main(argv=None) -> int:
         p.error("--brand-safe keeps the stream untouched: don't combine it with --facecam, --cover or --logo")
     if args.brand_safe:
         args.vertical, args.fill = True, "blur"
+    if args.require_text and not re.search(args.require_text, args.hook or "", re.I):
+        p.error(f"--hook must match {args.require_text!r} for this campaign (got {args.hook!r})")
     if args.translate and args.model.endswith(".en"):
         args.model = args.model[:-3]
     ca.logging.basicConfig(level=ca.logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s",
@@ -367,6 +403,12 @@ def main(argv=None) -> int:
     width, height, duration = probe(video)
     if args.min_seconds and duration < args.min_seconds:
         raise SystemExit(f"Clip is {duration:.1f}s, shorter than --min-seconds {args.min_seconds:g}")
+    if args.max_seconds and duration > args.max_seconds + 0.05:
+        raise SystemExit(f"Clip is {duration:.1f}s, longer than --max-seconds {args.max_seconds:g}; trim with --start/--end")
+    if args.end_card:
+        # Keep the end card clear: no subtitles over the last seconds.
+        cut = duration - args.end_card_seconds
+        words = [{**w, "end": min(w["end"], cut)} for w in words if w["start"] < cut - 0.1]
 
     layout = None
     out_w, out_h = width, height
@@ -399,7 +441,14 @@ def main(argv=None) -> int:
     cover = tuple(int(v) for v in args.cover.split(",")) if args.cover else None
     dest = args.output / f"{stem}_captioned.mp4"
     log.info("Rendering %s ...", dest.name)
-    render(video, ass_path, dest, logo, cover, layout)
+    if args.end_card:
+        tmp = dest.with_name(dest.stem + "_noendcard.mp4")
+        render(video, ass_path, tmp, logo, cover, layout)
+        log.info("Blending end card over the last %.1fs", args.end_card_seconds)
+        apply_end_card(tmp, args.end_card, dest, args.end_card_seconds, args.end_card_width, args.end_card_y)
+        tmp.unlink()
+    else:
+        render(video, ass_path, dest, logo, cover, layout)
     print(f"\n{dest.resolve()}")
     return 0
 

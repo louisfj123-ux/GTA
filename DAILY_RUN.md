@@ -8,55 +8,53 @@ best GTA 6 moments into 3 ready-to-post TikToks on the delivery page.
 - Tools: `daily_hunt.py` (discover, prepare, render), `daily_page.py` (page state and build).
 - Set `HF_HUB_DISABLE_XET=1` for every command; the speech model downloads on first use.
 
-## Current campaign: GATTOUZ × GTA VI × 1WIN (from 2026-11-29)
+## Current campaign: Fanvue AI Lucia / creatorinseconds.com (from 2026-12-07)
 
-Profile: `campaigns/gattouz_1win.json`. **This section overrides steps 2–4 below.**
-The previous ClipUp logo campaign has ended: never add `assets/logo.webp` to these clips.
+Profile: `campaigns/fanvue_ai_lucia.json`. **This section overrides steps 2–4 below.**
+Previous campaigns (ClipUp logo, Gattouz × 1WIN) have ended: no ClipUp logo, no Kick.
+The point of every video is to get people to try creatorinseconds.com (Fanvue's AI character builder).
 
-**2. Find and prepare.** Source is Gattouz's own Kick VODs (kick.com/gattouz0), not Twitch clips:
+**Before the first run** the repo needs `assets/creatorinseconds_endcard.mp4` (the campaign's end card).
+Render stops with a clear message if it's missing. AI Lucia resource clips in `resources/ai_lucia/` are optional.
+
+**2. Find and prepare.** GTA VI Twitch clips with Lucia in the title come first, plus up to 2 unused resource clips:
 
 ```bash
-python daily_hunt.py discover --work work/<date> --history work/<date>/history.json --n 8 --campaign campaigns/gattouz_1win.json
-python daily_hunt.py prepare  --work work/<date> --campaign campaigns/gattouz_1win.json --model medium
+python daily_hunt.py discover --work work/<date> --history work/<date>/history.json --n 8 --campaign campaigns/fanvue_ai_lucia.json
+python daily_hunt.py prepare  --work work/<date> --campaign campaigns/fanvue_ai_lucia.json
 ```
 
-Discover scores the newest finished GTA VI VOD on chat and audio spikes and cuts 40 s
-candidates around the peaks. If it finds fewer than 4 unused moments, add `--vods 2`.
-Prepare translates speech to English (Gattouz may not speak English), so `transcript`
-is already English; `spoken_language` says what he actually spoke.
-If Kick refuses requests (HTTP 403), check `pip install curl_cffi` worked, then retry once.
-If it still fails, stop and report it; do not fall back to other streamers.
-
-**3. Review.** Use the criteria in step 3 below, except the "not in English" rule (translation covers it). Also reject a clip when:
-- it is not Gattouz's GTA VI gameplay
-- the stream's 1WIN branding is not visible in `sheet.jpg` (a clip with no branding doesn't qualify, and we must never add it)
-- it has no single standout moment (police chase, Lucia interaction, mission gone wrong, funny exchange with chat)
-- it is mainly about gambling or betting, or makes money promises
+**3. Review.** Use the criteria in step 3 below. Prefer clips where Lucia is clearly on screen, since the video has to make sense
+next to a line about making your own AI Lucia. Also reject a clip when:
+- Lucia isn't in it (check `sheet.jpg`), unless it's a resource clip
+- it is sexual or suggestive in any way, including the resource clips (the audience includes teenagers)
+- it's blurry or low quality (the campaign rejects low-effort clips)
 
 Each pick in `picks.json`:
 
 ```json
-{"slug": "...", "hook": "Gattouz vs the entire police force",
- "context": "Gattouz's first GTA VI run: 5 stars, no car left",
- "teaser": [24.0, 26.0], "start": 4.0, "end": 38.0,
- "post_caption": "he really thought he could outrun them 💀 #gta6 #gtavi"}
+{"slug": "...", "hook": "You can make your own AI Lucia in seconds",
+ "context": "Lucia in GTA 6 vs the AI version", "teaser": [6.0, 8.0], "start": 2.0, "end": 16.0,
+ "end_card_y": 0.5, "post_caption": "GTA 6 Lucia vs AI Lucia, which one wins? 👀"}
 ```
 
-- `teaser` `[s, e]` (1.5–2.5 s, seconds after `start` trimming): the payoff, played first as a cold open so the
-  strongest moment is in the first two seconds. Then the clip plays from the start for context.
-- `context`: one plain line, under 60 characters, so someone who missed the stream understands. Only true
-  facts from the transcript or screen: no invented quotes, no exaggerated claims.
-- `start`/`end`: keep the finished clip at least 10 s (render fails below 10 s) and ideally under 40 s.
-- No `facecam` or `cover`: the campaign is brand-safe, so the whole stream frame stays visible and uncovered.
-- `post_caption`: English, one short line. Render adds `@gattouz #gta6 #gattouz #ad` if they are missing.
-- Fix mistranslations in `words.json`, especially names (Jason, Lucia, Gattouz). Delete words you can't fix.
+- `hook` (**required, must mention AI**: render refuses it otherwise; no AI line = not paid). It's shown for the whole video.
+  Rotate lines like: "You can make your own AI Lucia in seconds", "GTA 6 Lucia vs AI Lucia, which one wins?",
+  "Make your own AI girl like Lucia in seconds", "Made an AI Lucia in 10 seconds". Don't invent earnings
+  or promise money ("I made 13k", "get rich with AI"): those are false claims.
+- Length must end up 8–20 s including the teaser. Render trims `end` automatically to fit 20 s.
+  The end card covers the last 3 s, so pick `end` so the payoff lands before it.
+- `end_card_y` (0 top – 1 bottom, default 0.5): move the end card off Lucia's face in the last 3 s (look at the frame).
+- Resource clips automatically get the line "She's AI, not the real Lucia" (the campaign requires saying she's AI).
+- `post_caption`: one line plus a question. Render adds `#gta6 #lucia #ai #ad`.
+- `pin_comment` (optional): render picks one of the campaign's comments otherwise; it's shown on the delivery page.
 
-**4. Render.** `python daily_hunt.py render --work work/<date> --picks work/<date>/picks.json --campaign campaigns/gattouz_1win.json`.
-Check frames at 1 s and in the middle of each video: the 1WIN branding is fully visible and nothing covers it,
-the subtitles are readable English, and the hook and context are above the frame.
+**4. Render.** `python daily_hunt.py render --work work/<date> --picks work/<date>/picks.json --campaign campaigns/fanvue_ai_lucia.json`.
+Check a frame mid-video (AI line readable) and one in the last 2 s (end card clear, full size, not over her face).
 
-**6. Report** the VOD timestamp and score instead of Twitch views. Remind the user to tag Gattouz, turn on
-the paid-partnership disclosure, keep comments and likes on, and keep each post public for 7+ days.
+**6. Report.** Remind the user: post the comment straight away (pin it on Instagram), submit on Content Rewards
+**within 30 minutes** of posting, bio mentions creatorinseconds.com (Instagram: the exact UTM link), and turn on
+the paid-partnership disclosure.
 
 ## 0. Set up (fresh machine)
 

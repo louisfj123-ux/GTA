@@ -44,3 +44,29 @@ def test_post_caption_adds_missing_tags_once():
 def test_brand_safe_refuses_logo():
     with pytest.raises(SystemExit):
         cc.main(["--video", "x.mp4", "--brand-safe", "--logo", "logo.png"])
+
+
+def test_require_text_rejects_hook_without_ai():
+    with pytest.raises(SystemExit):
+        cc.main(["--video", "x.mp4", "--hook", "Lucia is wild", "--require-text", r"\bai\b"])
+
+
+def test_fit_length_trims_to_max(monkeypatch):
+    monkeypatch.setattr(cc, "probe", lambda clip: (1920, 1080, 30.0))
+    p = {"slug": "s", "start": 2.0, "teaser": [6.0, 8.0]}
+    dh.fit_length(p, Path("clip.mp4"), 20)
+    assert p["end"] - p["start"] + 2.0 <= 20
+
+
+def test_pick_comment_rotates():
+    camp = {"comments": ["a", "b"]}
+    assert [dh.pick_comment(camp, i) for i in (1, 2, 3)] == ["a", "b", "a"]
+
+
+def test_fanvue_profile_loads_and_needs_ai_hook():
+    import re
+    camp = dh.load_campaign("campaigns/fanvue_ai_lucia.json")
+    assert re.search(camp["require_hook_regex"], "You can make your own AI Lucia", re.I)
+    assert not re.search(camp["require_hook_regex"], "Lucia said what", re.I)
+    assert camp["min_seconds"] == 8 and camp["max_seconds"] == 20
+    assert not any("13k" in c for c in camp["comments"])

@@ -55,7 +55,7 @@ def build(args) -> None:
         if not url.startswith("/_blob/"):
             raise SystemExit(f"unexpected asset url for {m['file']}: {url}")
         clips.append({k: m[k] for k in ("n", "file", "title", "streamer", "seconds", "views",
-                                        "post_caption", "source_url", "slug")} | {"url": url})
+                                        "post_caption", "source_url", "slug")} | {"url": url, "pin_comment": m.get("pin_comment", "")})
     days = [d for d in state.get("days", []) if d["date"] != args.date]
     earlier_today = next((d["clips"] for d in state.get("days", []) if d["date"] == args.date), [])
     seen = {c["slug"] for c in clips}

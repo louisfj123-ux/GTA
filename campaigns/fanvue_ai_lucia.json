@@ -1,0 +1,31 @@
+{
+  "name": "Fanvue AI Lucia (creatorinseconds.com)",
+  "title_keywords": ["lucia"],
+  "discover": {"min_secs": 8, "max_secs": 60, "game": "Grand Theft Auto VI"},
+  "source_dir": "resources/ai_lucia",
+  "source_label": "AI Lucia (campaign resource)",
+  "resource_context": "She's AI, not the real Lucia",
+  "logo": null,
+  "end_card": "assets/creatorinseconds_endcard.mp4",
+  "end_card_seconds": 3,
+  "end_card_y": 0.5,
+  "require_hook_regex": "\\b(ai|a\\.i\\.)\\b",
+  "min_seconds": 8,
+  "max_seconds": 20,
+  "required_hashtags": ["#gta6", "#lucia", "#ai", "#ad"],
+  "comments": [
+    "she's AI btw. you can make your own on creatorinseconds",
+    "GTA 6 Lucia vs AI Lucia, which one wins? 👀 make your own on creatorinseconds",
+    "you can make your own AI Lucia in seconds on creatorinseconds 😭"
+  ],
+  "rules": [
+    "Every video has on-screen text about making AI characters (no AI line = not paid)",
+    "8 to 20 seconds, video only",
+    "creatorinseconds end card blended (Screen) over the last 3 seconds, full size, not covering her face; never a separate end screen",
+    "If the AI Lucia resource clips are used, say she's AI before the video ends",
+    "Comment (TikTok/X: straight after posting; Instagram: comment and pin) about AI Lucia / creatorinseconds",
+    "Bio: TikTok/X mention creatorinseconds.com; Instagram uses the campaign's exact UTM link",
+    "Submit on Content Rewards within 30 minutes of posting",
+    "No low-effort or blurry clips; no Rockstar/GTA/Fanvue/creatorinseconds in username or profile picture"
+  ]
+}

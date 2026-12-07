@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import math
 import subprocess
 import sys
@@ -145,6 +146,28 @@ def discover_kick(args, work: Path, history: set) -> None:
               f"{' '.join(c['top_words'])}")
 
 
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+
+
+def local_candidates(source_dir: Path, history: set, n: int, label: str) -> list[dict]:
+    """Campaign resource clips (e.g. the brand's own AI character footage) as candidates."""
+    import caption_clip as cc
+
+    out = []
+    for f in sorted(source_dir.iterdir()) if source_dir.is_dir() else []:
+        slug = "local-" + re.sub(r"[^a-z0-9]+", "-", f.stem.lower()).strip("-")
+        if f.suffix.lower() not in VIDEO_EXTS or slug in history:
+            continue
+        try:
+            dur = cc.probe(f)[2]
+        except Exception:
+            continue
+        out.append({"slug": slug, "platform": "local", "path": str(f.resolve()), "url": "", "title": f.stem,
+                    "broadcaster": {"login": "resource", "displayName": label}, "viewCount": 0,
+                    "velocity": 0, "ageHours": None, "durationSeconds": round(dur)})
+    return out[:n]
+
+
 def discover(args) -> None:
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
@@ -157,6 +180,15 @@ def discover(args) -> None:
         args.streamer = args.streamer or campaign.get("streamer")
     if args.kick_channel:
         return discover_kick(args, work, history)
+    keywords = [k.lower() for k in (args.keywords.split(",") if args.keywords else campaign.get("title_keywords", []))]
+    if campaign.get("discover"):
+        for k, v in campaign["discover"].items():
+            setattr(args, k, v)
+    local = []
+    if campaign.get("source_dir") and args.local:
+        local = local_candidates(ROOT / campaign["source_dir"], history, args.local,
+                                 campaign.get("source_label", "Campaign resource"))
+        print(f"{len(local)} unused resource clips in {campaign['source_dir']}")
 
     if args.channels:
         # Watchlist mode: each channel's top clips, kept only if they are of this game.
@@ -190,6 +222,12 @@ def discover(args) -> None:
         c["ageHours"] = round(hours, 1)
         out.append(c)
     out.sort(key=lambda c: c["velocity"], reverse=True)
+    if keywords:
+        # Clips whose title names what the campaign is about come first.
+        for c in out:
+            c["keywordMatch"] = any(k in (c.get("title") or "").lower() for k in keywords)
+        out.sort(key=lambda c: not c["keywordMatch"])
+        print(f"{sum(c['keywordMatch'] for c in out)} clips mention {', '.join(keywords)} in the title")
     picked = []
     for c in out:
         login = c["broadcaster"]["login"]
@@ -199,6 +237,7 @@ def discover(args) -> None:
         picked.append(c)
         if len(picked) >= args.n:
             break
+    picked += local
     (work / "candidates.json").write_text(json.dumps(picked, indent=1, ensure_ascii=False))
     print(f"{len(picked)} candidates -> {work / 'candidates.json'}")
     for c in picked:
@@ -237,6 +276,10 @@ def prepare(args) -> None:
                     sources[c["url"]] = ca.resolve_vod(c["url"], "1080p")
                 info = sources[c["url"]]
                 ca.cut_clip(info["video_url"], c["start"], c["end"], clip, info["http_headers"], copy=False)
+            elif not clip.exists() and c.get("platform") == "local":
+                print(f"[{c['slug']}] copying resource clip")
+                run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", c["path"],
+                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", str(clip)])
             elif not clip.exists():
                 print(f"[{c['slug']}] downloading")
                 src = cc.download_clip(c["url"], d / "dl")
@@ -312,6 +355,24 @@ def post_caption(text: str, campaign: dict) -> str:
     return " ".join([text.strip(), *extra]).strip()
 
 
+def pick_comment(campaign: dict, i: int) -> str:
+    """The comment to post (and pin) from your own account, rotated across the day's clips."""
+    options = campaign.get("comments") or []
+    return options[(i - 1) % len(options)] if options else ""
+
+
+def fit_length(p: dict, clip: Path, max_seconds: float) -> None:
+    """Trim the pick's end so clip + teaser stays within the campaign's maximum length."""
+    import caption_clip as cc
+
+    teaser = (p["teaser"][1] - p["teaser"][0]) if p.get("teaser") else 0.0
+    start = p.get("start") or 0.0
+    end = p.get("end") if p.get("end") is not None else cc.probe(clip)[2]
+    if end - start + teaser > max_seconds:
+        p["end"] = round(start + max_seconds - teaser - 0.1, 2)
+        print(f"[{p['slug']}] trimmed to {p['end'] - start + teaser:.1f}s to fit {max_seconds:g}s")
+
+
 def render(args) -> None:
     import caption_clip as cc
 
@@ -328,6 +389,24 @@ def render(args) -> None:
         name = f"{i}_{c['broadcaster']['login']}"
         argv = ["--video", str(d / "clip.mp4"), "--words", str(d / "words.json"), "--vertical",
                 "--censor", "--output", str(d / "out"), "--name", name, "--hook", p["hook"], "--max-words", "3"]
+        if campaign.get("require_hook_regex"):
+            argv += ["--require-text", campaign["require_hook_regex"]]
+        if campaign.get("min_seconds") and not campaign.get("brand_safe"):
+            argv += ["--min-seconds", str(campaign["min_seconds"])]
+        if campaign.get("max_seconds") and not campaign.get("brand_safe"):
+            argv += ["--max-seconds", str(campaign["max_seconds"])]
+            fit_length(p, d / "clip.mp4", campaign["max_seconds"])
+        if campaign.get("end_card"):
+            card = ROOT / campaign["end_card"]
+            if not card.exists():
+                raise SystemExit(f"End card missing: put the campaign's end card clip at {card}")
+            argv += ["--end-card", str(card), "--end-card-seconds", str(campaign.get("end_card_seconds", 3)),
+                     "--end-card-y", str(p.get("end_card_y", campaign.get("end_card_y", 0.5)))]
+        context = p.get("context") or (campaign.get("resource_context") if c.get("platform") == "local" else None)
+        if context and not campaign.get("brand_safe"):
+            argv += ["--context", context]
+        if p.get("teaser") and not campaign.get("brand_safe"):
+            argv += ["--teaser", ",".join(str(v) for v in p["teaser"])]
         if campaign.get("brand_safe"):
             # Sponsor branding must stay visible: whole frame, no crop, no cover, no added logo.
             argv += ["--brand-safe", "--min-seconds", str(campaign.get("min_seconds", 10))]
@@ -356,6 +435,7 @@ def render(args) -> None:
             "n": i, "file": dest.name, "path": str(dest), "bytes": dest.stat().st_size,
             "slug": p["slug"], "streamer": c["broadcaster"]["displayName"], "title": p["hook"],
             "post_caption": post_caption(p.get("post_caption", ""), campaign), "source_url": c["url"],
+            "pin_comment": p.get("pin_comment") or pick_comment(campaign, i),
             "views": c["viewCount"], "seconds": round(cc.probe(dest)[2]),
         })
     (final / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
@@ -377,7 +457,9 @@ def main(argv=None) -> int:
     d.add_argument("--per-streamer", type=int, default=2)
     d.add_argument("--min-secs", type=int, default=10)
     d.add_argument("--max-secs", type=int, default=60)
-    d.add_argument("--campaign", help="Campaign profile, e.g. campaigns/gattouz_1win.json")
+    d.add_argument("--campaign", help="Campaign profile, e.g. campaigns/fanvue_ai_lucia.json")
+    d.add_argument("--keywords", help="Comma-separated title words to rank first (default: the campaign's title_keywords)")
+    d.add_argument("--local", type=int, default=2, help="Resource clips to add from the campaign's source_dir (default 2)")
     d.add_argument("--kick-channel", help="Score this Kick channel's newest VODs instead of Twitch clips")
     d.add_argument("--streamer", help="Display name for --kick-channel")
     d.add_argument("--vods", type=int, default=1, help="Kick: how many of the newest VODs to score (default 1)")
