@@ -143,10 +143,14 @@ def write_candidates(work: Path, out: list[dict], n: int) -> None:
               f"{' '.join(c['top_words'])}")
 
 
-def kick_vods(channel: str, n: int, display: str | None = None, category: str | None = None) -> list[dict]:
+def kick_vods(channel: str, n: int, display: str | None = None, category: str | None = None,
+              exclude: list[str] | None = None) -> list[dict]:
     import kick
 
-    vods = kick.latest_vods(channel, n + 3)
+    vods = kick.latest_vods(channel, n + 6)
+    if exclude:
+        drop = [x.lower() for x in exclude]
+        vods = [v for v in vods if not any(d in c.lower() for c in v["categories"] for d in drop)]
     if category:
         vods = [v for v in vods if not v["categories"] or any(category in c.lower() for c in v["categories"])]
     print(f"kick.com/{channel}: {len(vods)} recent VODs")
@@ -183,7 +187,8 @@ def discover_sources(args, work: Path, history: set, campaign: dict) -> None:
         per = src.get("vods", args.vods)
         if src["type"] == "kick":
             try:
-                vods += kick_vods(src["channel"], per, campaign.get("streamer"), src.get("category"))
+                vods += kick_vods(src["channel"], per, campaign.get("streamer"), src.get("category"),
+                                  src.get("exclude_categories"))
             except Exception as e:
                 print(f"  kick.com/{src['channel']} failed: {e}")
         elif src["type"] == "youtube":

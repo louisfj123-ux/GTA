@@ -82,7 +82,31 @@ def latest_vods(channel: str, n: int = 3) -> list[dict]:
             "categories": [c.get("name") for c in it.get("categories") or [] if c.get("name")],
         })
     out.sort(key=lambda v: v["start_time"], reverse=True)
+    _use_playback_ids(channel, out)
     return out[:n]
+
+
+def _use_playback_ids(channel: str, vods: list[dict]) -> None:
+    """Point each VOD's url at the id Kick's playback API (and yt-dlp) now expect.
+
+    The v2 list still reports the old v4 uuids, which the playback API answers
+    with NOT_FOUND. yt-dlp's channel listing has the new ids; match on title and
+    duration. `uuid` keeps the old id for the chat replay endpoints.
+    """
+    import subprocess
+    import sys
+    res = subprocess.run([sys.executable, "-m", "yt_dlp", "--flat-playlist", "-J", "--no-warnings",
+                          "--playlist-end", str(len(vods) + 5), f"https://kick.com/{channel}/videos"],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        log.warning("couldn't list kick.com/%s with yt-dlp; keeping old video ids", channel)
+        return
+    entries = json.loads(res.stdout).get("entries") or []
+    for v in vods:
+        for e in entries:
+            if e.get("title") == v["title"] and abs((e.get("duration") or 0) - v["duration"]) < 5:
+                v["url"] = f"https://kick.com/{channel}/videos/{e['id']}"
+                break
 
 
 def video_info(uuid: str) -> dict:

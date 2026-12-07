@@ -5,7 +5,7 @@
     {"type": "youtube", "url": "https://www.youtube.com/@TJRTrades/streams", "vods": 1},
     {"type": "youtube", "url": "https://www.youtube.com/@TJRTrades/videos", "vods": 1},
     {"type": "youtube", "url": "https://www.youtube.com/@TRichesTrades/videos", "vods": 1},
-    {"type": "kick", "channel": "tjr", "vods": 1}
+    {"type": "kick", "channel": "tjr", "vods": 1, "exclude_categories": ["Slots & Casino"]}
   ],
   "discover": {"style": "funny", "clip_length": 45},
   "layout": "face",
