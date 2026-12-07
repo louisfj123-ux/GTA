@@ -104,3 +104,35 @@ def test_tjr_profile():
     assert camp["logo"] is None and camp["layout"] == "face"
     assert {s["type"] for s in camp["sources"]} == {"youtube", "kick"}
     assert dh.post_caption("discipline > motivation", camp).endswith("#TJR")
+
+
+def test_fix_words_merges_split_brand_and_keeps_punctuation():
+    camp = dh.load_campaign("campaigns/boxabl.json")
+    words = [{"start": i, "end": i + 0.5, "word": " " + w} for i, w in enumerate("the box able, Boxable kasita".split())]
+    out = cc.fix_words(words, camp["word_fixes"])
+    assert [w["word"].strip() for w in out] == ["the", "BOXABL,", "BOXABL", "Casita"]
+    assert out[1]["end"] == 2.5
+
+
+def test_jump_cut_plan_and_remap():
+    words = [{"start": 1.0, "end": 1.5, "word": "a"}, {"start": 1.7, "end": 2.0, "word": "b"},
+             {"start": 5.0, "end": 5.4, "word": "c"}]
+    keep = cc.jump_cut_plan(words, 6.0, max_gap=0.6)
+    assert len(keep) == 2 and keep[0][1] < 5.0
+    assert cc.remap_time(5.0, keep) < 3.0
+
+
+def test_library_rotation_prefers_unused():
+    camp = {"library": [{"type": "gdrive", "id": "a"}, {"type": "gdrive", "id": "b"}, {"type": "gdrive", "id": "c"}]}
+    got = dh.library_candidates(camp, {"lib-a"}, 2)
+    assert [c["slug"] for c in got] == ["lib-b", "lib-c"]
+
+
+def test_boxabl_rules():
+    import re
+    camp = dh.load_campaign("campaigns/boxabl.json")
+    assert re.search(camp["forbid_regex"], "BOXABL stock is about to fly", re.I)
+    assert not re.search(camp["forbid_regex"], "this foldable home ships flat", re.I)
+    assert re.search(camp["reject_regex"], "Kanye inside the Casita", re.I)
+    assert dh.reject_reason(camp, "Elon tours the factory") is None
+    assert "@boxabl" in dh.post_caption("the Casita folds out", camp)

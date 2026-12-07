@@ -1,0 +1,238 @@
+{
+ "name": "BOXABL (ClipFarm)",
+ "library": [
+  {
+   "type": "gdrive",
+   "id": "1OnH2B5N-TaGyHqPdmT0uxdCeA-38FXry",
+   "title": "Elon Musk on Boxabl",
+   "creator": "Elon Musk"
+  },
+  {
+   "type": "gdrive",
+   "id": "19bsSQ2ADsw5sODn4igjbeP0norDNHdhj",
+   "title": "Boxabl (4)",
+   "creator": "BOXABL"
+  },
+  {
+   "type": "gdrive",
+   "id": "1qp0NTbotDIIHsgBWzDeMiW7KBnQJhKsd",
+   "title": "Enes Yilmazer (8)",
+   "creator": "Enes Yilmazer"
+  },
+  {
+   "type": "gdrive",
+   "id": "1JQ6vl8khXe-_CxvsMsuwWobgCoAlAOs-",
+   "title": "FaZe Rug (11)",
+   "creator": "FaZe Rug"
+  },
+  {
+   "type": "gdrive",
+   "id": "1UFaDfCqXQEaBSECjkgUvdHstBHgCMRfe",
+   "title": "Post Malone Talked About Boxabl (15)",
+   "creator": "Post Malone"
+  },
+  {
+   "type": "gdrive",
+   "id": "1-VsFMbNhQcJq1PP21i4Yfq5S55zBvy6f",
+   "title": "Airrack (2)",
+   "creator": "Airrack"
+  },
+  {
+   "type": "gdrive",
+   "id": "17OUNfD3iAzAlCPdkxDo22HZrj3i-2i5A",
+   "title": "Graham Stephan (14)",
+   "creator": "Graham Stephan"
+  },
+  {
+   "type": "gdrive",
+   "id": "1o7PFCdZCiFXmEfL2cIN5tOzAzIQAlqHL",
+   "title": "Ellie in Space (5)",
+   "creator": "Ellie in Space"
+  },
+  {
+   "type": "gdrive",
+   "id": "1Fs-njSz479KHNHKQQ4-x30ZuaHQY6kMY",
+   "title": "Enes Yilmazer (9)",
+   "creator": "Enes Yilmazer"
+  },
+  {
+   "type": "gdrive",
+   "id": "12abK-dQmsYUqyzXz94iUuM_oEfD2wO-C",
+   "title": "FaZe Rug (10)",
+   "creator": "FaZe Rug"
+  },
+  {
+   "type": "gdrive",
+   "id": "1AfI_68PoGj17ERPumCTI8ZvtjWkG-DaO",
+   "title": "Airrack (3)",
+   "creator": "Airrack"
+  },
+  {
+   "type": "gdrive",
+   "id": "1_ufe5tK2OwBNonAIwiZwQPK2yYDVdplG",
+   "title": "FaZe Rug (12)",
+   "creator": "FaZe Rug"
+  },
+  {
+   "type": "gdrive",
+   "id": "1wc1EZBtp0I1Hf0T_i5Zy_GWqkhkcRLrj",
+   "title": "FaZe Rug (13)",
+   "creator": "FaZe Rug"
+  },
+  {
+   "type": "gdrive",
+   "id": "1jVAUxzeUHfwUzebLyohWr5dRvILvTWBB",
+   "title": "Joe Rogan and Rick Caruso (1)",
+   "creator": "Joe Rogan",
+   "caution": "Rick Caruso is a political figure: use only parts about the homes, nothing political"
+  },
+  {
+   "type": "youtube_video",
+   "id": "8JMrfSFQdpo",
+   "url": "https://www.youtube.com/watch?v=8JMrfSFQdpo",
+   "title": "Enes Yilmazer tour",
+   "creator": "Enes Yilmazer",
+   "views": 15000000
+  },
+  {
+   "type": "youtube_video",
+   "id": "eS-fnedN2yI",
+   "url": "https://www.youtube.com/watch?v=eS-fnedN2yI",
+   "title": "Orkun Isitmak",
+   "creator": "Orkun Isitmak",
+   "views": 6300000
+  },
+  {
+   "type": "youtube_video",
+   "id": "uu5aORByttg",
+   "url": "https://www.youtube.com/watch?v=uu5aORByttg",
+   "title": "FaZe Rug",
+   "creator": "FaZe Rug",
+   "views": 4700000
+  },
+  {
+   "type": "youtube_video",
+   "id": "0Cdqs2Q1Vis",
+   "url": "https://www.youtube.com/watch?v=0Cdqs2Q1Vis",
+   "title": "Graham Stephan",
+   "creator": "Graham Stephan",
+   "views": 3000000
+  },
+  {
+   "type": "youtube_video",
+   "id": "7rX5cPQrx_s",
+   "url": "https://www.youtube.com/watch?v=7rX5cPQrx_s",
+   "title": "Airrack",
+   "creator": "Airrack",
+   "views": 2300000
+  },
+  {
+   "type": "youtube_video",
+   "id": "5Lo54Lx7MCU",
+   "url": "https://www.youtube.com/watch?v=5Lo54Lx7MCU",
+   "title": "808",
+   "creator": "808",
+   "views": 1700000
+  },
+  {
+   "type": "youtube_video",
+   "id": "KrahQlLAz44",
+   "url": "https://www.youtube.com/watch?v=KrahQlLAz44",
+   "title": "Ellie in Space",
+   "creator": "Ellie in Space",
+   "views": 1300000
+  },
+  {
+   "type": "youtube_video",
+   "id": "3plLxp_7Jlo",
+   "url": "https://www.youtube.com/watch?v=3plLxp_7Jlo",
+   "title": "Irina Dee",
+   "creator": "Irina Dee",
+   "views": 904000
+  },
+  {
+   "type": "youtube_video",
+   "id": "JbS_VhA0rRo",
+   "url": "https://www.youtube.com/watch?v=JbS_VhA0rRo",
+   "title": "Casita Tour",
+   "creator": "BOXABL",
+   "views": 1600000
+  },
+  {
+   "type": "youtube_video",
+   "id": "IBV7eIH3Bdw",
+   "url": "https://www.youtube.com/watch?v=IBV7eIH3Bdw",
+   "title": "Factory Update 1",
+   "creator": "BOXABL",
+   "views": 0
+  },
+  {
+   "type": "youtube_video",
+   "id": "b9erzF6LHKI",
+   "url": "https://www.youtube.com/watch?v=b9erzF6LHKI",
+   "title": "Factory Update 2",
+   "creator": "BOXABL",
+   "views": 0
+  },
+  {
+   "type": "youtube_video",
+   "id": "9ThVUNGj3To",
+   "url": "https://www.youtube.com/watch?v=9ThVUNGj3To",
+   "title": "Factory Update 3",
+   "creator": "BOXABL",
+   "views": 0
+  },
+  {
+   "type": "youtube_video",
+   "id": "rUArr8SWyf8",
+   "url": "https://www.youtube.com/watch?v=rUArr8SWyf8",
+   "title": "Factory Update 4",
+   "creator": "BOXABL",
+   "views": 0
+  }
+ ],
+ "layout": "choose",
+ "logo": null,
+ "min_seconds": 10,
+ "max_seconds": 60,
+ "jump_gap": 0.6,
+ "require_hook_regex": "boxabl",
+ "caption_must_match": "boxabl|casita|foldable|fold(s|ing)? (out|up|open)|factory|tiny home|home",
+ "forbid_regex": "\\b(stocks?|ticker|nasdaq|nyse|ipo|investors?|investing|investment|bxbl)\\b|\\$[a-z]{2,5}\\b",
+ "reject_regex": "\\bkanye\\b|\\byeezy\\b|\\bye west\\b",
+ "word_fixes": [
+  {
+   "match": "box (able|ables|abel|apple|ball|bull|bowl|al|ble|full|label)",
+   "to": "BOXABL"
+  },
+  {
+   "match": "boxable|boxables|boxabl|boxabel|boxapple|boxball|boxabull|boxible|boxel",
+   "to": "BOXABL"
+  },
+  {
+   "match": "kasita|casida|cassita|qasita|casita",
+   "to": "Casita"
+  }
+ ],
+ "misspell_regex": "\\bbox ?abl?es?\\b|\\bbox apple\\b",
+ "tag": "@boxabl",
+ "required_hashtags": [
+  "#boxabl",
+  "#casita",
+  "#ad"
+ ],
+ "x_url": "https://www.boxabl.com",
+ "rules": [
+  "NO clips of Kanye (rejected)",
+  "Never mention Boxabl stock or ticker in captions, subtitles or posts",
+  "Subtitles must spell BOXABL correctly",
+  "Show the whole Boxabl home, with BOXABL said or on screen when it shows; features/funny moments only around that",
+  "Hook in 2 seconds: strong visual or celeb face first, no slow intros, no logos",
+  "Bold captions that tell the story on mute",
+  "Edit it: captions, jump cuts, hooks; raw rips are rejected",
+  "Caption mentions Boxabl/Casita/foldable home/factory and tags @boxabl (X: URL instead)",
+  "Positive only: no mocking Boxabl, the product or the talent; nothing political or controversial",
+  "No other brand watermarks; no boosting, botting or story boosting",
+  "Vary clips: don't post the same moment twice"
+ ]
+}

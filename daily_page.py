@@ -69,7 +69,10 @@ def build(args) -> None:
     now = dt.datetime.now(dt.timezone.utc).strftime("%d %b %Y, %H:%M UTC")
     new_state = {"updated": now, "days": keep, "history": history}
     blob = json.dumps(new_state, ensure_ascii=False).replace("<", "\\u003c")
-    html = TEMPLATE.read_text(encoding="utf-8").replace("/*STATE*/", blob, 1)
+    import html as _html
+    page = TEMPLATE.read_text(encoding="utf-8").replace("/*STATE*/", blob, 1)
+    page = page.replace("/*TITLE*/", _html.escape(args.title)).replace("/*BLURB*/", _html.escape(args.blurb))
+    html = page
     Path(args.out).write_text(html, encoding="utf-8")
     Path(args.out).with_name("history.json").write_text(json.dumps(history))
     stale = [c["url"].split("/_blob/")[1] for d in dropped for c in d["clips"]]
@@ -89,6 +92,8 @@ def main(argv=None) -> int:
     b.add_argument("--date", required=True)
     b.add_argument("--out", required=True)
     b.add_argument("--keep-days", type=int, default=3)
+    b.add_argument("--title", default="Daily TikToks")
+    b.add_argument("--blurb", default="Each morning's clips, checked and captioned. Post them in the order shown.")
     args = p.parse_args(argv)
     {"extract": extract, "build": build}[args.cmd](args)
     return 0

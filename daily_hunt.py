@@ -102,7 +102,7 @@ def load_campaign(spec: str | None) -> dict:
     path = Path(spec)
     if not path.exists():
         path = ROOT / spec
-    return json.loads(path.read_text(encoding="utf-8"))
+    return {**json.loads(path.read_text(encoding="utf-8")), "_path": str(path)}
 
 
 def score_vods(args, work: Path, history: set, vods: list[dict]) -> list[dict]:
@@ -193,6 +193,36 @@ def discover_sources(args, work: Path, history: set, campaign: dict) -> None:
     write_candidates(work, score_vods(args, work, history, vods), args.n)
 
 
+def library_candidates(campaign: dict, history: set, n: int) -> list[dict]:
+    """Whole approved source videos (Drive files, YouTube links), least recently used first.
+
+    Each run prepares `n` sources; picks then cut one or more segments from them.
+    A source is used again only after every other source has had a turn.
+    """
+    lib = campaign["library"]
+    used = [s for s in history if s.startswith("lib-")]
+    fresh = [x for x in lib if f"lib-{x['id']}" not in used]
+    order = fresh + [x for x in lib if x not in fresh]
+    out = []
+    for x in order[:n]:
+        url = x.get("url") or f"https://drive.google.com/file/d/{x['id']}/view"
+        out.append({"slug": f"lib-{x['id']}", "platform": x["type"], "id": x["id"], "url": url,
+                    "title": x.get("title", x["id"]), "broadcaster": {"login": re.sub(r"\W+", "", x.get("creator", "source")).lower() or "source",
+                                                                      "displayName": x.get("creator", "Source")},
+                    "viewCount": x.get("views", 0), "velocity": 0, "ageHours": None, "kind": x.get("kind", "")})
+    return out
+
+
+def download_drive(file_id: str, dest: Path) -> Path:
+    """Public ('anyone with the link') Google Drive file via gdown."""
+    import gdown
+
+    out = gdown.download(id=file_id, output=str(dest), quiet=True)
+    if not out:
+        raise RuntimeError(f"Drive download failed for {file_id} (is it shared publicly?)")
+    return Path(out)
+
+
 def discover_kick(args, work: Path, history: set) -> None:
     """Score the channel's newest Kick GTA VODs and keep the top unused moments as candidates."""
     vods = kick_vods(args.kick_channel, args.vods, args.streamer, "grand theft auto")
@@ -234,6 +264,13 @@ def discover(args) -> None:
     if campaign.get("discover"):
         for k, v in campaign["discover"].items():
             setattr(args, k, v)
+    if campaign.get("library") and not args.channels:
+        picked = library_candidates(campaign, history, args.n)
+        (work / "candidates.json").write_text(json.dumps(picked, indent=1, ensure_ascii=False))
+        print(f"{len(picked)} source videos -> {work / 'candidates.json'}")
+        for c in picked:
+            print(f"  {c['slug']}  {c['broadcaster']['displayName']}: {c['title']}")
+        return
     if campaign.get("sources") and not args.channels:
         return discover_sources(args, work, history, campaign)
     if args.kick_channel:
@@ -309,6 +346,28 @@ def run(cmd: list[str]) -> None:
         raise RuntimeError(f"{cmd[0]} failed: {res.stderr.strip()[:400]}")
 
 
+def timed_transcript(words: list[dict], every: float = 10.0) -> str:
+    """Transcript with a [m:ss] stamp every ~10 s, for choosing segments in a long source."""
+    lines, cur, mark = [], [], None
+    for w in words:
+        if mark is None:
+            mark = w["start"]
+        cur.append(w["word"].strip())
+        if w["end"] - mark >= every:
+            lines.append(f"[{int(mark // 60)}:{int(mark % 60):02d}] {' '.join(cur)}")
+            cur, mark = [], None
+    if cur:
+        lines.append(f"[{int(mark // 60)}:{int(mark % 60):02d}] {' '.join(cur)}")
+    return "\n".join(lines)
+
+
+def reject_reason(campaign: dict, text: str) -> str | None:
+    """Campaign `reject_regex` (e.g. talent the brand no longer allows) found in title or speech."""
+    rx = campaign.get("reject_regex")
+    m = re.search(rx, text, re.I) if rx else None
+    return f"mentions {m.group(0)!r}: campaign says reject" if m else None
+
+
 def prepare(args) -> None:
     import caption_clip as cc
     import facecam
@@ -325,7 +384,19 @@ def prepare(args) -> None:
         d.mkdir(exist_ok=True)
         clip = d / "clip.mp4"
         try:
-            if not clip.exists() and c.get("platform") in ("kick", "youtube"):
+            if not clip.exists() and c.get("platform") == "gdrive":
+                print(f"[{c['slug']}] downloading from Google Drive")
+                src = download_drive(c["id"], d / "source.mp4")
+                run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-vf",
+                     "scale=-2:'min(1080,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+                     "-c:a", "aac", "-b:a", "192k", str(clip)])
+                src.unlink()
+            elif not clip.exists() and c.get("platform") == "youtube_video":
+                print(f"[{c['slug']}] downloading from YouTube")
+                run([sys.executable, "-m", "yt_dlp", "-q", "--no-warnings", "-f",
+                     "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
+                     "-o", str(clip), c["url"]])
+            elif not clip.exists() and c.get("platform") in ("kick", "youtube"):
                 print(f"[{c['slug']}] cutting {c['timestamp']} from the VOD")
                 if c["url"] not in sources:
                     sources[c["url"]] = ca.resolve_vod(c["url"], "1080p")
@@ -348,15 +419,25 @@ def prepare(args) -> None:
                     cc.transcribe(clip, model, task="translate" if translate else "transcribe", info_out=info_out),
                     indent=1, ensure_ascii=False))
                 lang_path.write_text(info_out.get("language") or "")
-            words = json.loads(words_path.read_text())
+            words = cc.fix_words(json.loads(words_path.read_text()), campaign.get("word_fixes", []))
+            words_path.write_text(json.dumps(words, indent=1, ensure_ascii=False))
             box = facecam.detect(str(clip))
             fx = facecam.face_x(str(clip)) if campaign.get("layout") == "face" and not box else None
-            # One frame per second for content review.
             dur = cc.probe(clip)[2]
-            cols = 6
-            rows = max(1, math.ceil(dur / cols))
-            run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(clip), "-vf",
-                 f"fps=1,scale=320:-2,tile={cols}x{rows}", "-frames:v", "1", str(d / "sheet.jpg")])
+            if dur > 90:
+                # Long source: a timestamped frame every few seconds (max 60) to choose segments by eye.
+                step = max(5, math.ceil(dur / 60))
+                n = math.ceil(dur / step)
+                run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(clip), "-vf",
+                     f"fps=1/{step},scale=320:-2,drawtext=text='%{{pts\\:hms}}':x=6:y=6:fontsize=22:"
+                     f"fontcolor=yellow:box=1:boxcolor=black@0.6,setpts=PTS*{step},"
+                     f"tile=6x{math.ceil(n / 6)}", "-frames:v", "1", str(d / "sheet.jpg")])
+            else:
+                # One frame per second for content review.
+                cols = 6
+                rows = max(1, math.ceil(dur / cols))
+                run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(clip), "-vf",
+                     f"fps=1,scale=320:-2,tile={cols}x{rows}", "-frames:v", "1", str(d / "sheet.jpg")])
             # A full frame with a grid every 120 source px, for measuring a facecam by eye.
             run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{min(dur / 2, 5):.1f}",
                  "-i", str(clip), "-vf", "scale=1920:1080,drawgrid=w=120:h=120:t=2:c=yellow@0.7,scale=960:-2",
@@ -374,6 +455,8 @@ def prepare(args) -> None:
                 "chat_words": c.get("top_words"),
                 "facecam": list(box) if box else None, "face_x": fx,
                 "transcript": " ".join(w["word"] for w in words),
+                "transcript_timed": timed_transcript(words) if dur > 90 else None,
+                "warning": reject_reason(campaign, c["title"] + " " + " ".join(w["word"] for w in words)),
                 "sheet": str(d / "sheet.jpg"), "layout": str(d / "layout.jpg"), "grid": str(d / "grid.jpg"),
                 "words": str(words_path),
             })
@@ -446,71 +529,150 @@ def render(args) -> None:
     final = work / "final"
     final.mkdir(exist_ok=True)
     manifest = []
+    failed = []
     for i, p in enumerate(picks, 1):
-        c = cands[p["slug"]]
-        d = work / p["slug"]
-        name = f"{i}_{c['broadcaster']['login']}"
-        argv = ["--video", str(d / "clip.mp4"), "--words", str(d / "words.json"), "--vertical",
-                "--censor", "--output", str(d / "out"), "--name", name, "--hook", p["hook"], "--max-words", "3"]
-        if campaign.get("require_hook_regex"):
-            argv += ["--require-text", campaign["require_hook_regex"]]
-        if campaign.get("min_seconds") and not campaign.get("brand_safe"):
-            argv += ["--min-seconds", str(campaign["min_seconds"])]
-        if campaign.get("max_seconds") and not campaign.get("brand_safe"):
-            argv += ["--max-seconds", str(campaign["max_seconds"])]
-            fit_length(p, d / "clip.mp4", campaign["max_seconds"])
-        if campaign.get("end_card"):
-            card = ROOT / campaign["end_card"]
-            if not card.exists():
-                raise SystemExit(f"End card missing: put the campaign's end card clip at {card}")
-            argv += ["--end-card", str(card), "--end-card-seconds", str(campaign.get("end_card_seconds", 3)),
-                     "--end-card-y", str(p.get("end_card_y", campaign.get("end_card_y", 0.5)))]
-        context = p.get("context") or (campaign.get("resource_context") if c.get("platform") == "local" else None)
-        if context and not campaign.get("brand_safe"):
-            argv += ["--context", context]
-        if p.get("teaser") and not campaign.get("brand_safe"):
-            argv += ["--teaser", ",".join(str(v) for v in p["teaser"])]
-        if campaign.get("brand_safe"):
-            # Sponsor branding must stay visible: whole frame, no crop, no cover, no added logo.
-            argv += ["--brand-safe", "--min-seconds", str(campaign.get("min_seconds", 10))]
-            if p.get("context"):
-                argv += ["--context", p["context"]]
-            if p.get("teaser"):
-                argv += ["--teaser", ",".join(str(v) for v in p["teaser"])]
-        elif campaign.get("logo", str(LOGO)):
-            argv += ["--logo", str(ROOT / campaign.get("logo", "assets/logo.webp")), "--logo-position", "top-right"]
-        if campaign.get("layout") == "face":
-            # Talking head: a vertical crop centred on the speaker (or facecam-over-content for streams).
-            fx = p.get("face_x", rv.get("face_x") if (rv := review_by_slug(work).get(p["slug"])) else None)
-            if p.get("facecam"):
-                argv += ["--facecam", ",".join(str(int(v)) for v in p["facecam"])]
-            else:
-                argv += ["--game-x", str(facecam.crop_x_for_face(fx) if fx is not None else 0.5)]
-                argv += ["--caption-y", str(campaign.get("caption_y", 0.78))]
-        elif p.get("facecam") and not campaign.get("brand_safe"):
-            argv += ["--facecam", ",".join(str(int(v)) for v in p["facecam"])]
-        elif not campaign.get("brand_safe"):
-            argv += ["--fill", "blur"]
-        if p.get("cover") and not campaign.get("brand_safe"):
-            argv += ["--cover", ",".join(str(int(v)) for v in p["cover"])]
-        if p.get("start") is not None:
-            argv += ["--start", str(p["start"])]
-        if p.get("end") is not None:
-            argv += ["--end", str(p["end"])]
-        print(f"[{p['slug']}] rendering {name}")
-        cc.main(argv)
-        out = d / "out" / f"{name}_captioned.mp4"
-        dest = final / f"{name}.mp4"
-        fit_size(out, dest, MAX_UPLOAD_BYTES)
-        manifest.append({
-            "n": i, "file": dest.name, "path": str(dest), "bytes": dest.stat().st_size,
-            "slug": p["slug"], "streamer": c["broadcaster"]["displayName"], "title": p["hook"],
-            "post_caption": post_caption(p.get("post_caption", ""), campaign), "source_url": c["url"],
-            "pin_comment": p.get("pin_comment") or pick_comment(campaign, i),
-            "views": c["viewCount"], "seconds": round(cc.probe(dest)[2]),
-        })
+        try:
+            manifest.append(render_one(i, p, work, cands, campaign, final))
+        except (Exception, SystemExit) as e:   # one bad pick must not stop the others
+            print(f"[{p.get('slug')}] NOT rendered: {e}")
+            failed.append({"slug": p.get("slug"), "error": str(e)})
     (final / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
-    print(f"{len(manifest)} rendered -> {final / 'manifest.json'}")
+    if failed:
+        (final / "failed.json").write_text(json.dumps(failed, indent=1, ensure_ascii=False))
+    print(f"{len(manifest)} rendered -> {final / 'manifest.json'}" + (f", {len(failed)} failed" if failed else ""))
+
+
+def combine_segments(i: int, p: dict, work: Path) -> Path:
+    """Join several (slug, start, end) pieces, e.g. a talking moment then b-roll of the
+    whole home, into one clip with matching word timings. Returns its folder."""
+    import caption_clip as cc
+
+    d = work / "_combo" / str(i)
+    d.mkdir(parents=True, exist_ok=True)
+    pieces, words, offset = [], [], 0.0
+    for k, seg in enumerate(p["segments"]):
+        src = work / seg["slug"]
+        piece = d / f"part{k}.mp4"
+        run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-ss", str(seg["start"]),
+             "-to", str(seg["end"]), "-i", str(src / "clip.mp4"), "-vf", "scale=1920:1080,setsar=1,fps=30",
+             "-af", "aresample=48000", "-ac", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
+             "-c:a", "aac", "-b:a", "192k", str(piece)])
+        seg_words = [] if seg.get("mute") else json.loads((src / "words.json").read_text())
+        seg_words = cc.shift_words(seg_words, -seg["start"], seg["start"], seg["end"])
+        if p.get("jump_cuts") and seg_words and not seg.get("teaser"):
+            # Only speech gets tightened; silent b-roll of the home stays whole.
+            piece, seg_words, _ = cc.apply_jump_cuts(piece, seg_words, d / f"part{k}_cut.mp4", p.get("jump_gap", 0.6))
+        words += cc.shift_words(seg_words, offset)
+        offset += cc.probe(piece)[2]
+        pieces.append(piece)
+    n = len(pieces)
+    inputs = [x for pc in pieces for x in ("-i", str(pc))]
+    run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", *inputs, "-filter_complex",
+         "".join(f"[{k}:v][{k}:a]" for k in range(n)) + f"concat=n={n}:v=1:a=1[v][a]",
+         "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
+         "-c:a", "aac", "-b:a", "192k", str(d / "clip.mp4")])
+    (d / "words.json").write_text(json.dumps(words, indent=1, ensure_ascii=False))
+    return d
+
+
+def render_one(i: int, p: dict, work: Path, cands: dict, campaign: dict, final: Path) -> dict:
+    import caption_clip as cc
+    import facecam
+
+    if p.get("segments"):
+        segs = list(p["segments"])
+        if isinstance(p.get("teaser"), dict):
+            # Cold open given in source time: {"slug", "start", "end"}, played first.
+            segs = [{**p["teaser"], "teaser": True}] + segs
+        p = {**p, "segments": segs, "slug": segs[-1 if segs[0].get("teaser") and len(segs) > 1 else 0]["slug"],
+             "start": None, "end": None, "teaser": None,
+             "jump_gap": campaign.get("jump_gap", 0.6)}
+        p["slug"] = next(s["slug"] for s in segs if not s.get("teaser"))
+        d = combine_segments(i, p, work)
+    else:
+        d = work / p["slug"]
+    c = cands[p["slug"]]
+    caption_text = p.get("post_caption", "")
+    rx = campaign.get("forbid_regex")
+    if rx and (m := re.search(rx, f"{p['hook']} {p.get('context', '')} {caption_text}", re.I)):
+        raise SystemExit(f"forbidden text {m.group(0)!r} in hook/caption")
+    if campaign.get("caption_must_match") and not re.search(campaign["caption_must_match"], caption_text, re.I):
+        raise SystemExit(f"post_caption must mention the brand/product ({campaign['caption_must_match']})")
+    name = f"{i}_{c['broadcaster']['login']}"
+    argv = ["--video", str(d / "clip.mp4"), "--words", str(d / "words.json"), "--vertical",
+            "--censor", "--output", str(d / "out"), "--name", name, "--hook", p["hook"], "--max-words", "3"]
+    if campaign.get("require_hook_regex"):
+        argv += ["--require-text", campaign["require_hook_regex"]]
+    if campaign.get("min_seconds") and not campaign.get("brand_safe"):
+        argv += ["--min-seconds", str(campaign["min_seconds"])]
+    if campaign.get("max_seconds") and not campaign.get("brand_safe"):
+        argv += ["--max-seconds", str(campaign["max_seconds"])]
+        fit_length(p, d / "clip.mp4", campaign["max_seconds"])
+    if campaign.get("end_card"):
+        card = ROOT / campaign["end_card"]
+        if not card.exists():
+            raise SystemExit(f"End card missing: put the campaign's end card clip at {card}")
+        argv += ["--end-card", str(card), "--end-card-seconds", str(campaign.get("end_card_seconds", 3)),
+                 "--end-card-y", str(p.get("end_card_y", campaign.get("end_card_y", 0.5)))]
+    context = p.get("context") or (campaign.get("resource_context") if c.get("platform") == "local" else None)
+    if context and not campaign.get("brand_safe"):
+        argv += ["--context", context]
+    if p.get("teaser") and not campaign.get("brand_safe"):
+        argv += ["--teaser", ",".join(str(v) for v in p["teaser"])]
+    if campaign.get("word_fixes"):
+        argv += ["--word-fixes", campaign["_path"]]
+    if campaign.get("forbid_regex"):
+        argv += ["--forbid-text", campaign["forbid_regex"]]
+    if campaign.get("misspell_regex"):
+        argv += ["--forbid-words", campaign["misspell_regex"]]
+    if p.get("jump_cuts") and not p.get("segments"):
+        argv += ["--jump-cuts", str(campaign.get("jump_gap", 0.6))]
+    if campaign.get("brand_safe"):
+        # Sponsor branding must stay visible: whole frame, no crop, no cover, no added logo.
+        argv += ["--brand-safe", "--min-seconds", str(campaign.get("min_seconds", 10))]
+        if p.get("context"):
+            argv += ["--context", p["context"]]
+        if p.get("teaser"):
+            argv += ["--teaser", ",".join(str(v) for v in p["teaser"])]
+    elif campaign.get("logo", str(LOGO)):
+        argv += ["--logo", str(ROOT / campaign.get("logo", "assets/logo.webp")), "--logo-position", "top-right"]
+    if campaign.get("layout") == "choose" and p.get("layout", "full") == "full":
+        argv += ["--fill", "blur"]   # whole 16:9 frame: shows the entire home
+    elif campaign.get("layout") in ("face", "choose"):
+        # Talking head: a vertical crop centred on the speaker (or facecam-over-content for streams).
+        fx = p.get("face_x", rv.get("face_x") if (rv := review_by_slug(work).get(p["slug"])) else None)
+        if p.get("facecam"):
+            argv += ["--facecam", ",".join(str(int(v)) for v in p["facecam"])]
+        else:
+            argv += ["--game-x", str(facecam.crop_x_for_face(fx) if fx is not None else 0.5)]
+            argv += ["--caption-y", str(campaign.get("caption_y", 0.78))]
+    elif p.get("facecam") and not campaign.get("brand_safe"):
+        argv += ["--facecam", ",".join(str(int(v)) for v in p["facecam"])]
+    elif not campaign.get("brand_safe"):
+        argv += ["--fill", "blur"]
+    if p.get("cover") and not campaign.get("brand_safe"):
+        argv += ["--cover", ",".join(str(int(v)) for v in p["cover"])]
+    if p.get("start") is not None:
+        argv += ["--start", str(p["start"])]
+    if p.get("end") is not None:
+        argv += ["--end", str(p["end"])]
+    print(f"[{p['slug']}] rendering {name}")
+    rc = cc.main(argv)
+    if rc:
+        raise RuntimeError(f"caption_clip exited with {rc}")
+    out = d / "out" / f"{name}_captioned.mp4"
+    dest = final / f"{name}.mp4"
+    fit_size(out, dest, MAX_UPLOAD_BYTES)
+    entry = {
+        "n": i, "file": dest.name, "path": str(dest), "bytes": dest.stat().st_size,
+        "slug": p["slug"], "streamer": c["broadcaster"]["displayName"], "title": p["hook"],
+        "post_caption": post_caption(caption_text, campaign), "source_url": c["url"],
+        "pin_comment": p.get("pin_comment") or pick_comment(campaign, i),
+        "views": c["viewCount"], "seconds": round(cc.probe(dest)[2]),
+    }
+    if campaign.get("x_url"):
+        entry["x_caption"] = f"{caption_text} {campaign['x_url']}".strip()
+    return entry
 
 
 def main(argv=None) -> int:

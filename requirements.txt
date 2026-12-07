@@ -3,3 +3,4 @@ numpy>=1.24
 faster-whisper>=1.0
 opencv-python-headless>=4.8,<5
 curl_cffi>=0.7
+gdown>=5

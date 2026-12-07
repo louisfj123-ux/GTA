@@ -82,6 +82,62 @@ auto-detected in prepare). Length 10–59 s. `hook` is a short English line in h
 description ("TJR on why most traders lose"). Never invent quotes. `post_caption` gets `#TJR` added.
 **No AI voiceovers or AI-generated visuals, ever** (permanent ban). Whisper subtitles of his real speech are fine.
 
+## Other campaign: BOXABL (ClipFarm), its own daily run
+
+Profile: `campaigns/boxabl.json`. It has its own scheduled task and its own delivery page (the URL is in
+that task's prompt): use that page wherever steps 1 and 5 say "delivery page", and build it with
+`--title "Daily BOXABL clips" --blurb "Boxabl's approved footage, cut, captioned and checked. Post in order; tag @boxabl (on X use the link instead)."`.
+
+Boxabl pays to promote **the home**. Sources are Boxabl's pre-approved videos (`library` in the profile:
+the campaign's Drive folder first, YouTube links as back-up). Each run prepares 3 sources it hasn't used
+recently; you cut the clips from them.
+
+**2. Find and prepare.**
+
+```bash
+python daily_hunt.py discover --work work/<date> --history work/<date>/history.json --n 3 --campaign campaigns/boxabl.json
+python daily_hunt.py prepare  --work work/<date> --campaign campaigns/boxabl.json --model small.en
+```
+
+Drive files download with `gdown` (they're shared publicly). If one fails, it's skipped; if YouTube asks to
+confirm you're not a bot, skip that source. Long sources get `transcript_timed` ([m:ss] lines) and a
+`sheet.jpg` with a timestamp on every frame: use both to find segments. Prepare already corrects
+"box able"/"Boxable" to BOXABL in `words.json`.
+
+**3. Review and pick.** Make 3 clips, each from a different moment (vary them: don't reuse a moment).
+- Every clip must show the **whole Boxabl home** (exterior or the full interior), not just one feature.
+  A talking moment (Elon, Post Malone, a creator's reaction) must be followed by footage of the home:
+  use `segments` to add it (from the same source or another prepared one).
+- Reject: anything with Kanye (prepare flags it in `warning`), anything about stock, shares, investing,
+  the ticker or the NYSE listing (render refuses it), anything political or controversial (Joe Rogan /
+  Rick Caruso source: home talk only), mocking or negative moments, other brands' watermarks.
+- First 2 seconds: the strongest visual (the home unfolding, the celebrity's face, the big reaction).
+  Use `teaser` for a cold open.
+
+```json
+{"slug": "lib-<id>", "hook": "Elon Musk lives in a BOXABL Casita",
+ "segments": [{"slug": "lib-<id>", "start": 12.0, "end": 24.5},
+              {"slug": "lib-<id2>", "start": 40.0, "end": 47.0, "mute": true}],
+ "teaser": {"slug": "lib-<id2>", "start": 41.0, "end": 42.5},
+ "jump_cuts": true, "layout": "full",
+ "post_caption": "The Casita ships flat and unfolds in a day 🏠"}
+```
+
+- Single-piece picks can use `start`/`end` (and a `teaser` `[s, e]` in clip time) instead of `segments`.
+- `hook` must contain **BOXABL** (render refuses it otherwise). Bold, tells the story on mute.
+- `jump_cuts: true` tightens pauses in speech (raw rips are rejected); silent b-roll is never cut.
+- `layout`: `"full"` (default) keeps the whole 16:9 frame, best for showing the home; `"face"` crops to
+  the speaker (uses `face_x` from review) for a talking-head moment.
+- `post_caption` must mention the Casita / foldable home / factory / Boxabl. Render adds `@boxabl #boxabl #casita #ad`
+  and an X version with the link. Never mention stock or a ticker.
+- 10–60 s. Check `final/failed.json` after render: fix and re-render failed picks.
+
+**4. Render.** `python daily_hunt.py render --work work/<date> --picks work/<date>/picks.json --campaign campaigns/boxabl.json`
+Look at a frame of each: the home is visible, BOXABL is on screen, subtitles say BOXABL (not "box able").
+
+**6. Report:** clips made (source, hook), what was rejected and why, and remind: tag @boxabl in every caption
+(X: the link), submit each post, no boosting.
+
 ## 0. Set up (fresh machine)
 
 Scheduled sessions may start without the repository or its tools. Check first:
@@ -89,7 +145,7 @@ Scheduled sessions may start without the repository or its tools. Check first:
 ```bash
 [ -f GTA/daily_hunt.py ] || [ -f daily_hunt.py ] || git clone -b claude/clip-agent-vod-processing-ca11gh https://github.com/louisfj123-ux/GTA
 cd GTA 2>/dev/null || true
-python3 -c "import yt_dlp, faster_whisper, cv2, curl_cffi" 2>/dev/null || pip install -q -r requirements.txt
+python3 -c "import yt_dlp, faster_whisper, cv2, curl_cffi, gdown" 2>/dev/null || pip install -q -r requirements.txt
 fc-list | grep -qi montserrat || (apt-get update -q && apt-get install -y -q fonts-montserrat) >/dev/null 2>&1
 ```
 

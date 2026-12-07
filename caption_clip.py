@@ -286,6 +286,84 @@ def render(video: Path, ass_path: Path, dest: Path, logo: ca.LogoSpec | None,
         raise RuntimeError(res.stderr.strip()[:800])
 
 
+def fix_words(words: list[dict], fixes: list[dict]) -> list[dict]:
+    """Correct brand names Whisper mishears, e.g. "box able" / "Boxable" -> "BOXABL".
+
+    Each fix is {"match": regex, "to": text}. The regex is tried against one word and
+    against two adjacent words joined by a space (lower case, punctuation stripped), so
+    split mishearings are merged into one word. Punctuation after the word is kept.
+    """
+    if not fixes:
+        return words
+    pats = [(re.compile(f"^(?:{f['match']})$", re.I), f["to"]) for f in fixes]
+    core = lambda w: re.sub(r"[^\w' ]", "", w["word"]).strip().lower()
+    tail = lambda w: (re.search(r"[^\w']+$", w["word"].strip()) or [""])[0]
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if i + 1 < len(words):
+            pair = f"{core(w)} {core(words[i + 1])}"
+            hit = next((to for rx, to in pats if rx.match(pair)), None)
+            if hit:
+                nxt = words[i + 1]
+                out.append({**w, "word": " " + hit + tail(nxt), "end": nxt["end"]})
+                i += 2
+                continue
+        hit = next((to for rx, to in pats if rx.match(core(w))), None)
+        out.append({**w, "word": " " + hit + tail(w)} if hit else w)
+        i += 1
+    return out
+
+
+def jump_cut_plan(words: list[dict], duration: float, max_gap: float = 0.6, pad: float = 0.15) -> list[tuple[float, float]]:
+    """Intervals to keep so pauses longer than max_gap between words are cut out."""
+    if not words:
+        return [(0.0, duration)]
+    keep = []
+    for w in words:
+        a, b = max(0.0, w["start"] - pad), min(duration, w["end"] + pad)
+        if keep and a - keep[-1][1] <= max_gap:
+            keep[-1] = (keep[-1][0], max(keep[-1][1], b))
+        else:
+            keep.append((a, b))
+    # Keep the very start/end if speech begins/ends near them (avoids clipped first syllables).
+    if keep[0][0] < max_gap:
+        keep[0] = (0.0, keep[0][1])
+    if duration - keep[-1][1] < max_gap:
+        keep[-1] = (keep[-1][0], duration)
+    return keep
+
+
+def remap_time(t: float, keep: list[tuple[float, float]]) -> float:
+    """Where time t of the original ends up after cutting everything outside `keep`."""
+    out = 0.0
+    for a, b in keep:
+        if t < a:
+            return out
+        if t <= b:
+            return out + (t - a)
+        out += b - a
+    return out
+
+
+def apply_jump_cuts(video: Path, words: list[dict], dest: Path, max_gap: float = 0.6) -> tuple[Path, list[dict], list]:
+    _, _, dur = probe(video)
+    keep = jump_cut_plan(words, dur, max_gap)
+    removed = dur - sum(b - a for a, b in keep)
+    if len(keep) < 2 or removed < 0.4:
+        return video, words, [(0.0, dur)]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    parts = "".join(f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS[v{i}];[0:a]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS[a{i}];"
+                    for i, (a, b) in enumerate(keep))
+    graph = parts + "".join(f"[v{i}][a{i}]" for i in range(len(keep))) + f"concat=n={len(keep)}:v=1:a=1[v][a]"
+    subprocess.run([ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(video),
+                    "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast",
+                    "-crf", "14", "-c:a", "aac", "-b:a", "192k", str(dest)], check=True)
+    new = [{**w, "start": round(remap_time(w["start"], keep), 2), "end": round(remap_time(w["end"], keep), 2)}
+           for w in words]
+    return dest, new, keep
+
+
 def apply_end_card(video: Path, card: Path, dest: Path, seconds: float = 3.0,
                    width: float = 1.0, y: float = 0.5) -> None:
     """Blend an end-card clip (logo/text on black) over the last `seconds` of the video.
@@ -350,6 +428,11 @@ def main(argv=None) -> int:
     p.add_argument("--caption-y", type=float, help="Bottom of the subtitles, 0 top to 1 bottom (e.g. 0.78 for talking heads)")
     p.add_argument("--hook-y", type=float, help="Move the hook (and context line) to this height, 0 top to 1 bottom, "
                    "e.g. 0.7 when the hook would cover a face")
+    p.add_argument("--word-fixes", type=Path, help="JSON file with a 'word_fixes' list of {match, to} spelling fixes")
+    p.add_argument("--forbid-text", help="Regex that must NOT appear in the hook, context or subtitles (e.g. stock talk)")
+    p.add_argument("--forbid-words", help="Regex that must not appear in the subtitles after fixes (e.g. misspelt brand)")
+    p.add_argument("--jump-cuts", type=float, metavar="GAP",
+                   help="Cut pauses longer than GAP seconds between words (e.g. 0.6) for a tighter edit")
     p.add_argument("--require-text", help="Regex the on-screen hook must match (e.g. a campaign's required AI line)")
     p.add_argument("--name", help="Output file name (without .mp4)")
     p.add_argument("--censor", action="store_true", help="Star out swearing and slurs in the captions (audio unchanged)")
@@ -401,6 +484,24 @@ def main(argv=None) -> int:
         words = transcribe(video, args.model, task="translate" if args.translate else "transcribe")
         words_path.write_text(json.dumps(words, indent=1, ensure_ascii=False), encoding="utf-8")
         log.info("  %d words -> %s (edit and re-run with --words to fix mistakes)", len(words), words_path)
+    if args.word_fixes:
+        words = fix_words(words, json.loads(args.word_fixes.read_text(encoding="utf-8")).get("word_fixes", []))
+    if args.jump_cuts:
+        cut_video, words, keep = apply_jump_cuts(video, words, args.output / "source" / f"{stem}_cut.mp4", args.jump_cuts)
+        if cut_video != video:
+            log.info("Jump cuts: kept %d pieces", len(keep))
+            if args.teaser:
+                t0, t1 = (float(v) for v in args.teaser.split(","))
+                args.teaser = f"{remap_time(t0, keep):.2f},{remap_time(t1, keep):.2f}"
+            video = cut_video
+    spoken = " ".join(w["word"].strip() for w in words)
+    for label, rx in (("--forbid-text", args.forbid_text), ("--forbid-words", args.forbid_words)):
+        if not rx:
+            continue
+        texts = [spoken] if label == "--forbid-words" else [args.hook or "", args.context or "", spoken]
+        hit = next((m.group(0) for t in texts if (m := re.search(rx, t, re.I))), None)
+        if hit:
+            raise SystemExit(f"{label}: found {hit!r}; fix the words file or the text and re-run")
     if args.teaser:
         t0, t1 = (float(v) for v in args.teaser.split(","))
         log.info("Adding a %.1fs cold open from %.1fs", t1 - t0, t0)
