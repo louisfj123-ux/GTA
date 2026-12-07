@@ -299,10 +299,12 @@ def apply_end_card(video: Path, card: Path, dest: Path, seconds: float = 3.0,
     cw = int(round(vw * width / 2) * 2)
     # The card is placed on a black canvas the size of the video, delayed to the last
     # seconds and held on its last frame; screen-blending black leaves the footage unchanged.
-    graph = (f"[1:v]scale={cw}:-2,setsar=1,trim=duration={seconds},setpts=PTS-STARTPTS,"
-             f"pad={vw}:{vh}:(ow-iw)/2:max(0\\,min(oh-ih\\,{y}*oh-ih/2)):black,"
+    graph = (f"color=black:s={vw}x{vh}:r=30:d={seconds}[bk];"
+             f"[1:v]scale={cw}:-2,setsar=1,fps=30,trim=duration={seconds},setpts=PTS-STARTPTS[c0];"
+             # overlay allows the card to hang off the edge, so even a full-frame card can be moved
+             f"[bk][c0]overlay=(W-w)/2:{y}*H-h/2:eof_action=repeat,"
              f"tpad=start_duration={start:.3f}:start_mode=add:color=black:stop_mode=clone:stop_duration={seconds},"
-             f"fps=30,format=gbrp[card];"
+             f"format=gbrp[card];"
              f"[0:v]fps=30,format=gbrp[base];"
              f"[base][card]blend=all_mode=screen:shortest=1,format=yuv420p[v]")
     cmd = [ca.require("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(video), "-i", str(card),
