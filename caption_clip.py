@@ -347,6 +347,8 @@ def main(argv=None) -> int:
     p.add_argument("--end-card-width", type=float, default=1.0, help="Fraction of the video width (default 1.0)")
     p.add_argument("--end-card-y", type=float, default=0.5,
                    help="Vertical centre of the end card, 0 top to 1 bottom (default 0.5); move it off her face")
+    p.add_argument("--hook-y", type=float, help="Move the hook (and context line) to this height, 0 top to 1 bottom, "
+                   "e.g. 0.7 when the hook would cover a face")
     p.add_argument("--require-text", help="Regex the on-screen hook must match (e.g. a campaign's required AI line)")
     p.add_argument("--name", help="Output file name (without .mp4)")
     p.add_argument("--censor", action="store_true", help="Star out swearing and slurs in the captions (audio unchanged)")
@@ -430,6 +432,9 @@ def main(argv=None) -> int:
             hook_y = seam - 230 if args.context else seam - 130
             context_y = seam - 80
             caption_bottom = (band_bottom + 230) / out_h
+    if args.hook_y is not None:
+        hook_y = int(out_h * args.hook_y)
+        context_y = hook_y + 130
     ass_path = args.output / f"{stem}.ass"
     ass_path.write_text(build_ass(words, out_w, out_h, duration, args.max_words,
                                   caption_bottom=caption_bottom, hook=args.hook, hook_y=hook_y,
