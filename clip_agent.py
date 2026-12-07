@@ -779,11 +779,47 @@ def parse_args(argv=None) -> argparse.Namespace:
     return args
 
 
+def parse_youtube_chat(lines) -> list[ChatMessage]:
+    """Messages from yt-dlp's live_chat.json (one JSON object per line)."""
+    msgs = []
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        replay = obj.get("replayChatItemAction") or {}
+        offset = replay.get("videoOffsetTimeMsec")
+        if offset is None:
+            continue
+        for action in replay.get("actions") or []:
+            item = (action.get("addChatItemAction") or {}).get("item") or {}
+            r = item.get("liveChatTextMessageRenderer")
+            if r:
+                text = "".join(run.get("text", "") for run in (r.get("message") or {}).get("runs", []))
+                msgs.append(ChatMessage(int(offset) / 1000, text))
+    return msgs
+
+
+def fetch_youtube_chat(url: str, out_dir: Path) -> list[ChatMessage]:
+    """Chat replay of a past YouTube live stream via yt-dlp (missing for normal uploads)."""
+    log.info("Downloading YouTube chat replay ...")
+    base = out_dir / "yt_chat"
+    subprocess.run([sys.executable, "-m", "yt_dlp", "--skip-download", "--write-subs", "--sub-langs", "live_chat",
+                    "--no-warnings", "-o", str(base), url], check=True, capture_output=True, timeout=1800)
+    files = list(out_dir.glob("yt_chat*.live_chat.json"))
+    if not files:
+        raise RuntimeError("no live_chat track")
+    with open(files[0], encoding="utf-8") as fh:
+        return parse_youtube_chat(fh)
+
+
 def run(args: argparse.Namespace) -> list[Highlight]:
     require("ffmpeg")
     is_kick = kick.is_kick(args.vod)
     if is_kick:
         vod_id = kick.parse_video_id(args.vod)
+    elif args.vod and args.vod.startswith("http") and "twitch.tv" not in args.vod:
+        vod_id = None   # other sites yt-dlp supports (YouTube): scored on audio and motion, no chat replay
     else:
         vod_id = parse_vod_id(args.vod) if args.vod else None
     headers: dict = {}
@@ -839,6 +875,12 @@ def run(args: argparse.Namespace) -> list[Highlight]:
                 log.info("  %d chat messages", len(msgs))
             except Exception as e:  # unofficial API; audio still works
                 log.warning("Kick chat download failed (%s); falling back to audio only", e)
+        elif args.vod and "youtube.com" in args.vod:
+            try:
+                msgs = fetch_youtube_chat(args.vod, out_dir)
+                log.info("  %d chat messages from the YouTube chat replay", len(msgs))
+            except Exception as e:   # regular uploads have no chat replay
+                log.info("No YouTube chat replay (%s); audio only", str(e)[:120])
         elif vod_id:
             log.info("Downloading chat replay ...")
             try:

@@ -70,3 +70,37 @@ def test_fanvue_profile_loads_and_needs_ai_hook():
     assert not re.search(camp["require_hook_regex"], "Lucia said what", re.I)
     assert camp["min_seconds"] == 8 and camp["max_seconds"] == 20
     assert not any("13k" in c for c in camp["comments"])
+
+
+def test_parse_youtube_listing_skips_shorts_and_live():
+    data = {"uploader_id": "@TJRTrades", "entries": [
+        {"id": "aaaaaaaaaaa", "title": "Live trading", "duration": 7200, "live_status": "was_live"},
+        {"id": "bbbbbbbbbbb", "title": "short", "duration": 40},
+        {"id": "ccccccccccc", "title": "now live", "duration": None, "live_status": "is_live"},
+        {"id": "ddddddddddd", "title": "Video", "duration": 900},
+    ]}
+    vids = dh.parse_youtube_listing(data, 5, "TJR")
+    assert [v["id"] for v in vids] == ["aaaaaaaaaaa", "ddddddddddd"]
+    assert vids[0]["channel"] == "TJRTrades" and vids[0]["platform"] == "youtube"
+
+
+def test_parse_youtube_chat():
+    import json as j
+    import clip_agent as ca
+    line = j.dumps({"replayChatItemAction": {"videoOffsetTimeMsec": "61500", "actions": [{"addChatItemAction": {
+        "item": {"liveChatTextMessageRenderer": {"message": {"runs": [{"text": "LMAO "}, {"text": "tjr"}]}}}}}]}})
+    msgs = ca.parse_youtube_chat([line, "not json"])
+    assert len(msgs) == 1 and msgs[0].t == 61.5 and msgs[0].text == "LMAO tjr"
+
+
+def test_crop_x_for_face():
+    import facecam
+    assert facecam.crop_x_for_face(0.5) == 0.5
+    assert facecam.crop_x_for_face(0.05) == 0.0 and facecam.crop_x_for_face(0.98) == 1.0
+
+
+def test_tjr_profile():
+    camp = dh.load_campaign("campaigns/tjr.json")
+    assert camp["logo"] is None and camp["layout"] == "face"
+    assert {s["type"] for s in camp["sources"]} == {"youtube", "kick"}
+    assert dh.post_caption("discipline > motivation", camp).endswith("#TJR")

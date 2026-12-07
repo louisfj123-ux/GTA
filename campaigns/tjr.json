@@ -1,0 +1,28 @@
+{
+  "name": "TJR (Reach clipping)",
+  "streamer": "TJR",
+  "sources": [
+    {"type": "youtube", "url": "https://www.youtube.com/@TJRTrades/streams", "vods": 1},
+    {"type": "youtube", "url": "https://www.youtube.com/@TJRTrades/videos", "vods": 1},
+    {"type": "youtube", "url": "https://www.youtube.com/@TRichesTrades/videos", "vods": 1},
+    {"type": "kick", "channel": "tjr", "vods": 1}
+  ],
+  "discover": {"style": "funny", "clip_length": 45},
+  "layout": "face",
+  "caption_y": 0.78,
+  "logo": null,
+  "min_seconds": 10,
+  "max_seconds": 59,
+  "required_hashtags": ["#TJR"],
+  "rules": [
+    "Clips must feature TJR, from his YouTube (@TJRTrades, @TRichesTrades), Kick (tjr) or Instagram",
+    "Look for funny moments, memorable quotes and reactions",
+    "English captions, on-screen text and descriptions only",
+    "Never portray TJR negatively or hate-farm",
+    "No logos of any kind (no watermark, no added branding)",
+    "No AI-generated content: no AI voiceovers, AI images or AI video (one violation = permanent ban from all Reach campaigns)",
+    "No reposts of his own clips, no collab posts; no repetitive or non-matching thumbnails",
+    "Post from an account whose niche matches TJR content (trading / finance / motivation), not a gaming page",
+    "Submit on Whop Content Rewards within 30 minutes of posting; payout after 5,000 views and approval"
+  ]
+}

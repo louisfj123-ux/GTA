@@ -112,3 +112,31 @@ if __name__ == "__main__":
     import sys
     for path in sys.argv[1:]:
         print(path, detect(path))
+
+
+def face_x(video: str) -> float | None:
+    """Horizontal centre (0-1) of the main on-screen face, for centring a vertical crop on a
+    talking-head video. Only large faces count (a person filling the frame, not a small overlay).
+    None when no face shows up in enough frames."""
+    import cv2
+
+    frames = _frames(video)
+    if len(frames) < 4:
+        return None
+    cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    xs, seen = [], set()
+    for i, f in enumerate(frames):
+        faces = [d for d in cascade.detectMultiScale(f, scaleFactor=1.1, minNeighbors=6, minSize=(24, 24))
+                 if d[3] >= f.shape[0] * 0.16]
+        if faces:
+            x, y, w, h = max(faces, key=lambda d: d[2] * d[3])
+            xs.append((x + w / 2) / f.shape[1])
+            seen.add(i)
+    if len(seen) < max(3, len(frames) * 0.3):
+        return None
+    return round(float(np.median(xs)), 3)
+
+
+def crop_x_for_face(fx: float, frame_w: int = 1920, crop_w: int = 608) -> float:
+    """caption_clip --game-x value that centres a crop_w-wide crop on a face at fx (0-1)."""
+    return round(min(1.0, max(0.0, (fx * frame_w - crop_w / 2) / (frame_w - crop_w))), 3)

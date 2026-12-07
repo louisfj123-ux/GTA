@@ -56,6 +56,32 @@ Check a frame mid-video (AI line readable) and one in the last 2 s (end card cle
 **within 30 minutes** of posting, bio mentions creatorinseconds.com (Instagram: the exact UTM link), and turn on
 the paid-partnership disclosure.
 
+## Other campaign: TJR (Reach clipping), run on demand
+
+Profile: `campaigns/tjr.json`. Not part of the daily Fanvue run; use it when the user asks for TJR clips.
+Source is TJR's own long videos and streams (YouTube @TJRTrades and @TRichesTrades, Kick tjr): the newest
+one of each is scored on laughter/volume spikes (and chat, for streams), and 45 s candidates are cut around the peaks.
+
+```bash
+python daily_hunt.py discover --work work/tjr-<date> --n 8 --campaign campaigns/tjr.json
+python daily_hunt.py prepare  --work work/tjr-<date> --campaign campaigns/tjr.json
+# review, write work/tjr-<date>/picks.json, then:
+python daily_hunt.py render   --work work/tjr-<date> --picks work/tjr-<date>/picks.json --campaign campaigns/tjr.json
+```
+
+If YouTube asks to "confirm you're not a bot", add `--cookies-from-browser` to yt-dlp or upload the video file instead.
+
+**Review.** Keep: funny moments, quotable lines (trading, discipline, money mindset), big reactions. Reject:
+anything that makes TJR look bad or is clipped to mock him; moments that need too much context; clips
+showing another creator's logo or watermark; non-English talk. Read the transcript: the quote must land
+on its own.
+
+Each pick: `{"slug", "hook", "start", "end", "post_caption"}`, optional `"teaser": [s, e]`, `"facecam"` (stream
+with a webcam over charts: use the detected box) or `"face_x"` (talking head: centre of his face, 0–1,
+auto-detected in prepare). Length 10–59 s. `hook` is a short English line in his own words or a plain
+description ("TJR on why most traders lose"). Never invent quotes. `post_caption` gets `#TJR` added.
+**No AI voiceovers or AI-generated visuals, ever** (permanent ban). Whisper subtitles of his real speech are fine.
+
 ## 0. Set up (fresh machine)
 
 Scheduled sessions may start without the repository or its tools. Check first:

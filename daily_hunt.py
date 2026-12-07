@@ -105,19 +105,12 @@ def load_campaign(spec: str | None) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def discover_kick(args, work: Path, history: set) -> None:
-    """Score the channel's newest Kick VODs and keep the top unused moments as candidates."""
-    import kick
-
-    channel = args.kick_channel
-    vods = kick.latest_vods(channel, args.vods + 3)
-    gta = [v for v in vods if not v["categories"]
-           or any("grand theft auto" in c.lower() or "gta" in c.lower() for c in v["categories"])]
-    print(f"{len(vods)} recent VODs on kick.com/{channel}, {len(gta)} GTA")
+def score_vods(args, work: Path, history: set, vods: list[dict]) -> list[dict]:
+    """Score long videos (Kick VODs, YouTube videos/streams) and return their top unused moments."""
     out = []
-    for v in gta[:args.vods]:
-        print(f"Scoring {v['url']}  '{v['title'][:60]}'  {ca.hms(v['duration'])}")
-        scan = ca.parse_args(["--vod", v["url"], "--channel", channel, "--dry-run", "--style", args.style,
+    for v in vods:
+        print(f"Scoring {v['url']}  '{v['title'][:60]}'  {ca.hms(v['duration'] or 0)}")
+        scan = ca.parse_args(["--vod", v["url"], "--channel", v["channel"], "--dry-run", "--style", args.style,
                               "--num-clips", str(args.n * 2), "--clip-length", str(args.clip_length),
                               "--output", str(work / "scan")])
         try:
@@ -126,24 +119,84 @@ def discover_kick(args, work: Path, history: set) -> None:
             print(f"  skipped: {e}")
             continue
         for h in highlights:
-            slug = f"kick-{v['uuid'][:8]}-{int(h.peak) // 60:04d}"   # one moment per VOD minute
+            slug = f"{v['platform']}-{v['id'][:11]}-{int(h.peak) // 60:04d}"   # one moment per video minute
             if slug in history:
                 continue
             out.append({
-                "slug": slug, "platform": "kick", "url": v["url"], "title": v["title"],
-                "broadcaster": {"login": channel, "displayName": args.streamer or channel},
+                "slug": slug, "platform": v["platform"], "url": v["url"], "title": v["title"],
+                "broadcaster": {"login": v["channel"], "displayName": v.get("display") or v["channel"]},
                 "start": h.start, "end": h.end, "peak": h.peak, "timestamp": h.timestamp,
                 "score": h.score, "viewCount": h.score, "velocity": h.score, "chat_msgs": h.chat_msgs,
                 "top_words": h.top_words, "durationSeconds": round(h.end - h.start),
-                "ageHours": None, "vodStarted": v["start_time"],
+                "ageHours": None, "vodStarted": v.get("start_time", ""),
             })
+    return out
+
+
+def write_candidates(work: Path, out: list[dict], n: int) -> None:
     out.sort(key=lambda c: c["score"], reverse=True)
-    picked = out[:args.n]
+    picked = out[:n]
     (work / "candidates.json").write_text(json.dumps(picked, indent=1, ensure_ascii=False))
     print(f"{len(picked)} candidates -> {work / 'candidates.json'}")
     for c in picked:
         print(f"  score {c['score']:6.2f}  chat {c['chat_msgs']:>4}  {c['timestamp']}  {c['slug']}  "
               f"{' '.join(c['top_words'])}")
+
+
+def kick_vods(channel: str, n: int, display: str | None = None, category: str | None = None) -> list[dict]:
+    import kick
+
+    vods = kick.latest_vods(channel, n + 3)
+    if category:
+        vods = [v for v in vods if not v["categories"] or any(category in c.lower() for c in v["categories"])]
+    print(f"kick.com/{channel}: {len(vods)} recent VODs")
+    return [{"id": v["uuid"], "platform": "kick", "url": v["url"], "title": v["title"], "duration": v["duration"],
+             "start_time": v["start_time"], "channel": channel, "display": display} for v in vods[:n]]
+
+
+def youtube_videos(url: str, n: int, display: str | None = None, min_secs: int = 180) -> list[dict]:
+    """Newest long videos (or past streams) on a YouTube channel tab. Shorts and live streams are skipped."""
+    res = subprocess.run([sys.executable, "-m", "yt_dlp", "--flat-playlist", "-J", "--playlist-end", str(n * 4),
+                          "--no-warnings", url], capture_output=True, text=True)
+    if res.returncode != 0:
+        print(f"  couldn't list {url}: {res.stderr.strip()[-300:]}")
+        return []
+    return parse_youtube_listing(json.loads(res.stdout), n, display, min_secs)
+
+
+def parse_youtube_listing(data: dict, n: int, display: str | None = None, min_secs: int = 180) -> list[dict]:
+    channel = (data.get("uploader_id") or data.get("channel") or "youtube").lstrip("@")
+    out = []
+    for e in data.get("entries") or []:
+        if e.get("live_status") in ("is_live", "is_upcoming") or (e.get("duration") or 0) < min_secs:
+            continue
+        out.append({"id": e["id"], "platform": "youtube", "url": f"https://www.youtube.com/watch?v={e['id']}",
+                    "title": e.get("title") or "", "duration": e.get("duration") or 0,
+                    "channel": channel, "display": display})
+    return out[:n]
+
+
+def discover_sources(args, work: Path, history: set, campaign: dict) -> None:
+    """Campaign `sources`: [{"type": "youtube", "url": ...} | {"type": "kick", "channel": ...}, ...]."""
+    vods = []
+    for src in campaign["sources"]:
+        per = src.get("vods", args.vods)
+        if src["type"] == "kick":
+            try:
+                vods += kick_vods(src["channel"], per, campaign.get("streamer"), src.get("category"))
+            except Exception as e:
+                print(f"  kick.com/{src['channel']} failed: {e}")
+        elif src["type"] == "youtube":
+            found = youtube_videos(src["url"], per, campaign.get("streamer"), src.get("min_secs", 180))
+            print(f"{src['url']}: {len(found)} videos")
+            vods += found
+    write_candidates(work, score_vods(args, work, history, vods), args.n)
+
+
+def discover_kick(args, work: Path, history: set) -> None:
+    """Score the channel's newest Kick GTA VODs and keep the top unused moments as candidates."""
+    vods = kick_vods(args.kick_channel, args.vods, args.streamer, "grand theft auto")
+    write_candidates(work, score_vods(args, work, history, vods), args.n)
 
 
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
@@ -178,12 +231,14 @@ def discover(args) -> None:
     if campaign.get("kick_channel") and not args.kick_channel and not args.channels:
         args.kick_channel = campaign["kick_channel"]
         args.streamer = args.streamer or campaign.get("streamer")
-    if args.kick_channel:
-        return discover_kick(args, work, history)
-    keywords = [k.lower() for k in (args.keywords.split(",") if args.keywords else campaign.get("title_keywords", []))]
     if campaign.get("discover"):
         for k, v in campaign["discover"].items():
             setattr(args, k, v)
+    if campaign.get("sources") and not args.channels:
+        return discover_sources(args, work, history, campaign)
+    if args.kick_channel:
+        return discover_kick(args, work, history)
+    keywords = [k.lower() for k in (args.keywords.split(",") if args.keywords else campaign.get("title_keywords", []))]
     local = []
     if campaign.get("source_dir") and args.local:
         local = local_candidates(ROOT / campaign["source_dir"], history, args.local,
@@ -270,7 +325,7 @@ def prepare(args) -> None:
         d.mkdir(exist_ok=True)
         clip = d / "clip.mp4"
         try:
-            if not clip.exists() and c.get("platform") == "kick":
+            if not clip.exists() and c.get("platform") in ("kick", "youtube"):
                 print(f"[{c['slug']}] cutting {c['timestamp']} from the VOD")
                 if c["url"] not in sources:
                     sources[c["url"]] = ca.resolve_vod(c["url"], "1080p")
@@ -295,6 +350,7 @@ def prepare(args) -> None:
                 lang_path.write_text(info_out.get("language") or "")
             words = json.loads(words_path.read_text())
             box = facecam.detect(str(clip))
+            fx = facecam.face_x(str(clip)) if campaign.get("layout") == "face" and not box else None
             # One frame per second for content review.
             dur = cc.probe(clip)[2]
             cols = 6
@@ -316,7 +372,7 @@ def prepare(args) -> None:
                 "url": c["url"] + (f"  (at {c['timestamp']})" if c.get("timestamp") else ""),
                 "spoken_language": lang_path.read_text() if lang_path.exists() else "en",
                 "chat_words": c.get("top_words"),
-                "facecam": list(box) if box else None,
+                "facecam": list(box) if box else None, "face_x": fx,
                 "transcript": " ".join(w["word"] for w in words),
                 "sheet": str(d / "sheet.jpg"), "layout": str(d / "layout.jpg"), "grid": str(d / "grid.jpg"),
                 "words": str(words_path),
@@ -373,7 +429,14 @@ def fit_length(p: dict, clip: Path, max_seconds: float) -> None:
         print(f"[{p['slug']}] trimmed to {p['end'] - start + teaser:.1f}s to fit {max_seconds:g}s")
 
 
+def review_by_slug(work: Path) -> dict:
+    path = work / "review.json"
+    return {r["slug"]: r for r in json.loads(path.read_text())} if path.exists() else {}
+
+
 def render(args) -> None:
+    import facecam
+
     import caption_clip as cc
 
     work = Path(args.work)
@@ -416,7 +479,15 @@ def render(args) -> None:
                 argv += ["--teaser", ",".join(str(v) for v in p["teaser"])]
         elif campaign.get("logo", str(LOGO)):
             argv += ["--logo", str(ROOT / campaign.get("logo", "assets/logo.webp")), "--logo-position", "top-right"]
-        if p.get("facecam") and not campaign.get("brand_safe"):
+        if campaign.get("layout") == "face":
+            # Talking head: a vertical crop centred on the speaker (or facecam-over-content for streams).
+            fx = p.get("face_x", rv.get("face_x") if (rv := review_by_slug(work).get(p["slug"])) else None)
+            if p.get("facecam"):
+                argv += ["--facecam", ",".join(str(int(v)) for v in p["facecam"])]
+            else:
+                argv += ["--game-x", str(facecam.crop_x_for_face(fx) if fx is not None else 0.5)]
+                argv += ["--caption-y", str(campaign.get("caption_y", 0.78))]
+        elif p.get("facecam") and not campaign.get("brand_safe"):
             argv += ["--facecam", ",".join(str(int(v)) for v in p["facecam"])]
         elif not campaign.get("brand_safe"):
             argv += ["--fill", "blur"]
